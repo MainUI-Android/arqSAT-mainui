@@ -1,0 +1,94 @@
+diff --git a/app/main.c b/app/main.c
+index f9cad69..7fad5f3 100644
+--- a/app/main.c
++++ b/app/main.c
+@@ -13,6 +13,9 @@
+ #include "app-hooks.h"
+ #include "migrate.h"
+ #include "patch.h"
++// MainUI-Android's build: the MainUI State API (mainui.c, which its CI adds).
++void mainuiPass(void);
++void mainuiGameStarted(void);
+ 
+ #include <dirent.h>
+ #include <math.h>
+@@ -1462,6 +1465,7 @@ static bool gameStarted(const char* path, const char* name, void* data, size_t s
+ 	app.loaded = true;
+ 	app.states = retro_serialize_size() > 0;
+ 	app.paused = false;
++	mainuiGameStarted();
+ 	netGameStarted();
+ 	eachSave(readSave);
+ 	cheatListLoad();
+@@ -2509,6 +2513,7 @@ int main(int argc, char** argv) {
+ 		while (SDL_PollEvent(&event)) {
+ 			handleEvent(&event);
+ 		}
++		mainuiPass();
+ 		quitHeld();
+ 		app.fastForward = actionHeld(ACT_FAST_FORWARD) || app.fastForwardOn || coreFastForward;
+ 		if (benchmark) app.fastForward = false;
+diff --git a/package/android/AndroidManifest.xml.in b/package/android/AndroidManifest.xml.in
+index 0707df5..568b0fb 100644
+--- a/package/android/AndroidManifest.xml.in
++++ b/package/android/AndroidManifest.xml.in
+@@ -3,7 +3,7 @@
+      small one that first asks for access to the shared storage, where the games and @APP_NAME@'s own
+      folder are. -->
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    package="@APP_JAVA_PACKAGE@"
++    package="@APP_JAVA_PACKAGE@.mainui"
+     android:installLocation="auto">
+ 
+     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+@@ -24,7 +24,7 @@
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+ 
+-    <application android:label="@APP_NAME@"
++    <application android:label="@APP_NAME@ (MainUI)"
+         android:icon="@mipmap/ic_launcher"
+         android:allowBackup="true"
+         android:isGame="true"
+@@ -48,5 +48,18 @@
+             android:screenOrientation="fullUser"
+             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+             android:preferMinimalPostProcessing="true" />
++
++        <!-- MainUI-Android's build: MainUI (a frontend) starts games (ArqLaunch, extra ROM) and saves,
++             loads and pauses them with broadcasts (the MainUI State API, mainui/ in the emulator). -->
++        <meta-data android:name="io.github.mainui.STATE_API" android:value="2" />
++        <receiver android:name="io.github.mainui.stateapi.MainUIStateApi$Receiver" android:exported="true">
++            <intent-filter>
++                <action android:name="io.github.mainui.stateapi.COMMAND" />
++            </intent-filter>
++        </receiver>
++        <activity android:name="io.github.mainui.stateapi.ArqLaunch"
++            android:exported="true"
++            android:excludeFromRecents="true"
++            android:theme="@android:style/Theme.NoDisplay" />
+     </application>
+ </manifest>
+diff --git a/package/android/build.sh b/package/android/build.sh
+index b474247..c6f4e38 100755
+--- a/package/android/build.sh
++++ b/package/android/build.sh
+@@ -56,6 +56,7 @@ describe -DIN="$here/java/Start.java.in" -DOUT="$out/java/$APP_JAVA_PATH/Start.j
+ describe -DIN="$here/java/Http.java.in" -DOUT="$out/java/$APP_JAVA_PATH/Http.java"
+ describe -DIN="$here/java/App.java.in" -DOUT="$out/java/$APP_JAVA_PATH/$APP_JAVA_CLASS.java"
+ describe -DIN="$here/AndroidManifest.xml.in" -DOUT="$out/AndroidManifest.xml"
++cp -R "$root/mainui/java/." "$out/java/"
+ javac -nowarn --release 8 -classpath "$platform" -d "$out/classes" \
+ 	$(find "$SDL2_SOURCE/android-project/app/src/main/java" "$out/java" -name '*.java') 2> "$out/javac.log" || { cat "$out/javac.log"; exit 1; }
+ # The newest command-line tools installed (sdkmanager puts an update beside the running copy).
+@@ -64,8 +65,8 @@ d8=$(ls "$sdk"/cmdline-tools/*/bin/d8 2>/dev/null | sort -V | tail -1)
+ "$d8" --release --lib "$platform" --min-api $api --output "$out/dex" $(find "$out/classes" -name '*.class')
+ 
+ # The package: manifest and icon, then the code and libraries, aligned and signed.
+-version=$(git -C "$root" rev-list --count HEAD)
+-name="$APP_VERSION-$(git -C "$root" rev-parse --short HEAD)"
++version=${MAINUI_VERSION_CODE:-$(git -C "$root" rev-list --count HEAD)}
++name=${MAINUI_VERSION_NAME:-$APP_VERSION-$(git -C "$root" rev-parse --short HEAD)}
+ "$tools/aapt2" compile --dir "$root/app/android-res" -o "$out/res.zip"
+ "$tools/aapt2" link -I "$platform" --manifest "$out/AndroidManifest.xml" -o "$out/apk/base.apk" "$out/res.zip" \
+ 	--min-sdk-version $api --target-sdk-version 34 --version-code "$version" --version-name "$name"
