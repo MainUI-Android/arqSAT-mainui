@@ -994,12 +994,17 @@ static void emitChainOrExit(struct Ctx* x, uint32_t pc, unsigned what, const str
 {
 	struct Emitter* e = &x->e;
 	stat(x, what);
-	// (A state in memory may carry pending exceptions, which only Fastest's link looks past.)
+	// (A state in memory may carry pending exceptions in Pipe_ID: Fastest's link compares it first.)
 	if (x->noFetch && (lazy || Lean) && (pc & 0x07F00000) == 0x06000000 && !(pc & 1) && !smcNear(pc - 4, 2)) {
 		const uint16_t w = wordAt(pc - 4);
 		const uint32_t pid = w | (uint32_t) Decode[w] << 24;
 		const uint32_t pif = wordAt(pc - 2);
 		const struct Entry* en = &Table[x->which][TABLE_INDEX(pc)];
+		if (!lazy) {
+			ld(x, RCX, OFF(Pipe_ID));
+			xAluI(e, X_CMP, 4, R(RCX), (int32_t) pid);
+			memExit(x, xJcc(e, CC_NE, NULL));
+		}
 		uint8_t* const site = e->p;
 		for (unsigned i = 0; i < sizeof(Nop5); i++) {
 			e8(e, Nop5[i]);

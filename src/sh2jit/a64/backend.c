@@ -988,12 +988,18 @@ static void emitChainOrExit(struct Ctx* x, uint32_t pc, unsigned what, const str
 {
 	struct A64* e = &x->e;
 	stat(x, what);
-	// (A state in memory may carry pending exceptions, which only Fastest's link looks past.)
+	// (A state in memory may carry pending exceptions in Pipe_ID: Fastest's link compares it first.)
 	if (x->noFetch && (lazy || Lean) && (pc & 0x07F00000) == 0x06000000 && !(pc & 1) && !smcNear(pc - 4, 2)) {
 		const uint16_t w = *(const uint16_t*) (SH7095_FastMap[(pc - 4) >> SH7095_EXT_MAP_GRAN_BITS] + (pc - 4));
 		const uint32_t pid = w | (uint32_t) Decode[w] << 24;
 		const uint32_t pif = *(const uint16_t*) (SH7095_FastMap[(pc - 2) >> SH7095_EXT_MAP_GRAN_BITS] + (pc - 2));
 		const struct Entry* en = &Table[x->which][TABLE_INDEX(pc)];
+		if (!lazy) {
+			ld(x, 11, OFF(Pipe_ID));
+			imm(x, 10, pid);
+			a64_cmp_w(e, 11, 10);
+			memExit(x, a64_bcond(e, A64_NE));
+		}
 		a64ins* const site = a64_link_site(e);
 		if (!e->full) {
 			const bool now = en->fast && en->pc == pc && en->pipe_id == pid && en->pipe_if == pif;

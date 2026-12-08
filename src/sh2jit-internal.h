@@ -19,8 +19,11 @@ typedef uint32_t jitins;
 #elif defined(__x86_64__) && __has_include("../arqulators/emit/x64/emit.h")
 #define SH2JIT_X64 1
 typedef uint8_t jitins;
+#elif defined(__arm__) && __has_include("../arqulators/emit/a32/emit.h")
+#define SH2JIT_A32 1
+typedef uint8_t jitins;
 #endif
-#if defined(SH2JIT_A64) || defined(SH2JIT_X64)
+#if defined(SH2JIT_A64) || defined(SH2JIT_X64) || defined(SH2JIT_A32)
 #define SH2JIT_NATIVE 1
 #else
 #define SH2JIT_NATIVE 0
@@ -73,6 +76,9 @@ struct Entry {
 	uint8_t pad;
 	void* code;  // full entry: loads the registers
 	void* fast;  // with the registers already loaded
+#if UINTPTR_MAX == 0xFFFFFFFF
+	uint32_t pad32[2];
+#endif
 };
 _Static_assert(sizeof(struct Entry) == 32, "Entry size");
 
@@ -80,8 +86,12 @@ _Static_assert(sizeof(struct Entry) == 32, "Entry size");
 extern struct Entry Table[2][1u << TABLE_BITS];
 #define TABLE_INDEX(pc) ((((pc) >> 1) ^ ((pc) >> 17) ^ ((pc) >> 25)) & ((1u << TABLE_BITS) - 1))
 
-// The code memory (x86-64 code is larger than AArch64's).
+// The code memory (x86-64 code is larger than AArch64's; A32's branches reach 32 MiB).
+#if defined(SH2JIT_A32)
+#define CODE_SIZE (31u << 20)
+#else
 #define CODE_SIZE ((uint32_t) sizeof(jitins) == 1 ? 256u << 20 : 64u << 20)
+#endif
 extern jitins* Code;
 extern jitins* CodeBlocks;
 extern jitins* CodeNext;

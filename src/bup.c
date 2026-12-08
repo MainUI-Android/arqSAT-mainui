@@ -55,6 +55,11 @@ static bool formatted(const uint8_t* mem, size_t size)
 }
 
 
+bool bupFormatted(const uint8_t* mem, size_t size)
+{
+	return formatted(mem, size);
+}
+
 bool bupBlank(const uint8_t* mem, size_t size)
 {
 	if (!size || (mem[0] != 0x00 && mem[0] != 0xFF)) {

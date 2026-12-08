@@ -37,6 +37,20 @@ void sh2CodeChanged(void)
 	}
 }
 
+// A state loaded: compiled code over high work RAM words it changed goes, as for a write; the rest stays.
+void sh2CodeLoaded(const uint16_t* before, const uint16_t* now)
+{
+	if (!sh2CodeKill) {
+		sh2CodeChanged();
+		return;
+	}
+	for (uint32_t i = 0; i < 0x80000; i++) {
+		if (sh2CodeMap[i] && before[i] != now[i]) {
+			sh2CodeKill(0x06000000 | i << 1, 2, false);
+		}
+	}
+}
+
 void sh2CodeWritten(uint32_t A, unsigned size)
 {
 	if (sh2CodeKill) {
@@ -108,7 +122,7 @@ uint64_t Stats[2][ST__COUNT];
 static uint64_t InterpOps[256];
 bool WantStats;
 // Compiled once a state has come up this often (ARQ_SAT_JITHOT).
-static uint16_t Threshold = 2;
+static uint16_t Threshold;
 
 
 // The slave's catch-up when it has no native code to go on with (from the master's Switch stub):
@@ -480,6 +494,8 @@ void sh2JitInit(const int32_t* next_event_ts)
 	}
 	Turn = SH2_TURN();
 	Lean = SH2_MODE == SH2_MODE_FASTEST;
+	// Lean blocks don't time like the interpreter: compiled on first sight, a loaded state runs the same.
+	Threshold = Lean ? 1 : 2;
 	Ic = SH2_MODE == SH2_MODE_BALANCED;
 	sh2CodeDrop = dropCode;
 	sh2CodeKill = codeKill;

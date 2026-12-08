@@ -49,6 +49,7 @@ add_library(arq_sat STATIC
 	src/sh2jit.c
 	src/sh2jit/a64/backend.c
 	src/sh2jit/x64/backend.c
+	src/sh2jit/a32/backend.c
 	src/periph.c
 	src/smpc.c
 	src/stv.c

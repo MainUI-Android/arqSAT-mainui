@@ -786,6 +786,8 @@ static void cartBackupPath(void)
 	savesPath(cartPath, sizeof(cartPath), name);
 }
 
+static bool backupFormat(uint8_t* mem, size_t size, const char* name);
+
 static void cartBackupLoad(void)
 {
 	size_t size, n;
@@ -796,9 +798,8 @@ static void cartBackupLoad(void)
 	uint8_t* data = readFile(cartPath, &n);
 	if (data && n == size) {
 		memcpy(mem, data, size);
-		if (bupBlank(mem, size)) {
-			bupFormat(mem, size);
-		}
+		const char* slash = strrchr(cartPath, '/');
+		backupFormat(mem, size, slash ? slash + 1 : cartPath);
 	}
 	free(data);
 	CART_GetClearNVDirty();
@@ -827,6 +828,7 @@ static void systemBackupLoad(void)
 	uint8_t* data = path[0] ? readFile(path, &n) : NULL;
 	if (data && n == sizeof(BackupRAM)) {
 		memcpy(BackupRAM, data, n);
+		backupFormat(BackupRAM, n, "arqSAT.bkr");
 	}
 	free(data);
 }
@@ -853,6 +855,31 @@ static void savesFolder(char* path, size_t room, const char* folder)
 		savesPath(path, room, name);
 		mkdir(path, 0755);
 	}
+}
+
+// Backup memory a game can't use (not formatted) is formatted as a new console's; anything it held is kept
+// first as <saves>/arqSAT/Unformatted/name.
+static bool backupFormat(uint8_t* mem, size_t size, const char* name)
+{
+	if (bupFormatted(mem, size)) {
+		return false;
+	}
+	if (!bupBlank(mem, size)) {
+		char path[4200];
+		savesFolder(path, sizeof(path), "Unformatted");
+		if (path[0]) {
+			strncat(path, "/", sizeof(path) - strlen(path) - 1);
+			strncat(path, name, sizeof(path) - strlen(path) - 1);
+			FILE* f = fopen(path, "wb");
+			if (f) {
+				fwrite(mem, 1, size, f);
+				fclose(f);
+			}
+		}
+		log_cb(RETRO_LOG_WARN, "arqSAT: %s wasn't formatted; formatted it, its old contents in the saves folder's arqSAT/Unformatted\n", name);
+	}
+	bupFormat(mem, size);
+	return true;
 }
 
 // Each save to <saves>/arqSAT/Export/<memory>/<save's name>.BUP, where it differs from what's there.
@@ -1457,9 +1484,18 @@ static void picture(const struct SatFrame* f, int* w, int* h, bool copy)
 // formatted as a new console's, then the saves to import added.
 static void backupReady(void)
 {
-	if (!sharedSystem && bupBlank(BackupRAM, sizeof(BackupRAM))) {
-		bupFormat(BackupRAM, sizeof(BackupRAM));
-		BackupRAM_Dirty = true;
+	if (!sharedSystem) {
+		char name[1024];
+		const char* base = strrchr(gamePath, '/');
+		snprintf(name, sizeof(name), "%s", base ? base + 1 : gamePath);
+		char* dot = strrchr(name, '.');
+		if (dot) {
+			*dot = 0;
+		}
+		strncat(name, ".srm", sizeof(name) - strlen(name) - 1);
+		if (backupFormat(BackupRAM, sizeof(BackupRAM), name)) {
+			BackupRAM_Dirty = true;
+		}
 	}
 	if (optionOn("arq_sat_import_saves", "On")) {
 		importSaves();

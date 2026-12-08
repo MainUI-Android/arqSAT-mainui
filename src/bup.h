@@ -28,6 +28,8 @@ bool bupHas(const uint8_t* mem, size_t size, const char* name);
 bool bupAdd(uint8_t* mem, size_t size, const struct BupFile* f);
 
 void bupFormat(uint8_t* mem, size_t size);
+// The first block holds the format header.
+bool bupFormatted(const uint8_t* mem, size_t size);
 // Every byte 0x00, or every byte 0xFF.
 bool bupBlank(const uint8_t* mem, size_t size);
 

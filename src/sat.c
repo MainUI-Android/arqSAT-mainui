@@ -660,10 +660,14 @@ bool satStateAction(struct StateMem* sm, bool load)
 	STATE_VAR(sm, load, SH7095_mem_timestamp);
 	STATE_VAR(sm, load, SH7095_BusLock);
 	STATE_VAR(sm, load, SH7095_DB);
+	static uint16_t Before[sizeof(WorkRAMH) / sizeof(WorkRAMH[0])];
+	if (load) {
+		memcpy(Before, WorkRAMH, sizeof(WorkRAMH));
+	}
 	STATE_VAR(sm, load, WorkRAML);
 	STATE_VAR(sm, load, WorkRAMH);
 	if (load) {
-		sh2CodeChanged();
+		sh2CodeLoaded(Before, WorkRAMH);
 	}
 	STATE_VAR(sm, load, BackupRAM);
 	sh2StateAction(&CPU[0], sm, load);
