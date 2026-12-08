@@ -44,12 +44,6 @@ add_library(arq_sat STATIC
 	src/scudsp_jit.c
 	src/scudsp_jit/a64/backend.c
 	src/scudsp_jit/x64/backend.c
-	deps/libco/libco.c
-	src/sh2.c
-	src/sh2jit.c
-	src/sh2jit/a64/backend.c
-	src/sh2jit/x64/backend.c
-	src/sh2jit/a32/backend.c
 	src/periph.c
 	src/smpc.c
 	src/stv.c
@@ -63,14 +57,16 @@ add_library(arq_sat STATIC
 target_include_directories(arq_sat PUBLIC src)
 find_package(Threads REQUIRED)
 target_link_libraries(arq_sat PUBLIC arqulators-common arqulators-disc arqulators-emit m Threads::Threads ${CMAKE_DL_LIBS})
-target_include_directories(arq_sat PRIVATE deps/libco)
+# The SH-2s, Arqulators' (its sources built here, with src/sh2config.h); private so they're built once.
+target_link_libraries(arq_sat PRIVATE arqulators-sh2)
+target_include_directories(arq_sat PUBLIC arqulators/cpu/sh2)
 target_compile_options(arq_sat PRIVATE -O2)
 set_target_properties(arq_sat PROPERTIES C_VISIBILITY_PRESET hidden)
 # The SMPC, VDP1 and CD block coroutines fall through case labels on purpose (as in Mednafen).
 set_source_files_properties(src/cdb.c PROPERTIES COMPILE_OPTIONS "-Wno-implicit-fallthrough;-Wno-type-limits;-Wno-sign-compare")
 set_source_files_properties(src/periph.c src/smpc.c src/vdp1.c PROPERTIES COMPILE_OPTIONS -Wno-implicit-fallthrough)
 set_source_files_properties(src/stv.c PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
-set_source_files_properties(deps/libco/libco.c PROPERTIES COMPILE_OPTIONS -Wno-parentheses)
+set_source_files_properties(arqulators/deps/libco/libco.c PROPERTIES COMPILE_OPTIONS -Wno-parentheses)
 
 # The GPU renderer (src/vdp1_gl.c) draws with Arqulators' gfx, on Vulkan or GL, and its shaders are compiled
 # to SPIR-V, and to GLSL for GL, as it builds. gfx needs C++ for AMD's Vulkan Memory Allocator.

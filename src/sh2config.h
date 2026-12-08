@@ -9,9 +9,10 @@
 #include "sat.h"
 
 // The bus controller's three areas (A: the external address; DB: the data bus in and out).
-#define SH2_BUS_CS0(A, DB, size, write, burstHax, dmaHax) satBusCs0((A), (DB), (size), (write), (burstHax), (dmaHax))
-#define SH2_BUS_CS12(A, DB, size, write, burstHax, dmaHax) satBusCs12((A), (DB), (size), (write), (burstHax), (dmaHax))
-#define SH2_BUS_CS3(A, DB, size, write, burstHax, dmaHax) satBusCs3((A), (DB), (size), (write), (burstHax), (dmaHax))
+// (c: the CPU or its DMA on the bus.)
+#define SH2_BUS_CS0(c, A, DB, size, write, burstHax, dmaHax) satBusCs0((A), (DB), (size), (write), (burstHax), (dmaHax))
+#define SH2_BUS_CS12(c, A, DB, size, write, burstHax, dmaHax) satBusCs12((A), (DB), (size), (write), (burstHax), (dmaHax))
+#define SH2_BUS_CS3(c, A, DB, size, write, burstHax, dmaHax) satBusCs3((A), (DB), (size), (write), (burstHax), (dmaHax))
 
 // The SH-2s' DMA runs as a machine event, at a timestamp or disabled.
 #define SH2_TS_DISABLED SS_EVENT_DISABLED_TS
@@ -20,9 +21,20 @@
 #define SH2_MODE satMode
 #define SH2_TURN() satTurn()
 #define SH2_NO_DMA_PENALTY (ss_horrible_hacks & HORRIBLEHACK_NOSH2DMAPENALTY)
-// The RAM the recompiler reads and writes in line (the high work RAM, 1 MiB at 0x06000000).
+// The RAM the recompiler reads and writes in line: the high work RAM, 1 MiB (2^20) at 0x06000000,
+// mirrored over area 3.
 #define SH2_JIT_RAM WorkRAMH
+#define SH2_JIT_RAM_BITS 20
 extern uint16_t WorkRAMH[0x80000];
+// Plain memory (A: the low 27 bits), read through SH7095_FastMap: the BIOS and both work RAMs.
+#define SH2_PLAIN(A) ((((A) >> 21) & 0x3F) == 1 || ((A) & 0x06000000) == 0x06000000 || !((A) & 0x07F00000))
+// Where the recompiler compiles from (A: the low 27 bits): the BIOS and the work RAMs' first mirrors.
+#define SH2_CODE(A) ((A) < 0x00080000 || ((A) >= 0x00200000 && (A) < 0x00300000) || ((A) >= 0x06000000 && (A) < 0x06100000))
+// The low work RAM's 1 MiB (A >> 20), whose wait loops skip ahead as the high work RAM's do.
+#define SH2_POLL_RAM2 0x02
+// The BIOS's variables, 0x06000300-0x060003FF (the page, by 256 bytes), which each CPU reads through
+// its own cache even in Fast.
+#define SH2_RAM_CACHED_PAGE 3
 
 #define SH2_DBG(...) SS_DBG(SS_DBG_WARNING | SS_DBG_SH2, __VA_ARGS__)
 
