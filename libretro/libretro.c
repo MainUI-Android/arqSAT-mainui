@@ -366,8 +366,18 @@ void retro_set_environment(retro_environment_t cb)
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
 void retro_set_audio_sample(retro_audio_sample_t cb) { (void) cb; }
 void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
-void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
-void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
+void retro_set_input_poll(retro_input_poll_t cb)
+{
+	input_poll_cb = cb;
+	controlsCallbacks(environ_cb, input_poll_cb, input_state_cb);
+}
+
+void retro_set_input_state(retro_input_state_t cb)
+{
+	input_state_cb = cb;
+	controlsCallbacks(environ_cb, input_poll_cb, input_state_cb);
+}
+
 void retro_set_controller_port_device(unsigned port, unsigned device) { controlsSetDevice(port, device); }
 void retro_init(void) {}
 void retro_deinit(void) {}
