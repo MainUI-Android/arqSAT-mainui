@@ -43,7 +43,7 @@ extern "C" {
    reads it from cart ROM at 0x02000000 + 2*addr. */
 typedef uint16_t (*stv_5881_read_cb)(uint32_t addr);
 
-/* One-time setup. `game_key` is the per-game 315-5881 key (FFR = 0x0524AC01).
+/* One-time setup. `game_key` is the per-game 315-5881 key (ffreveng's is 0x0524AC01).
    Calls STV5881_Reset() internally. */
 void STV5881_Init(uint32_t game_key, stv_5881_read_cb read_cb);
 

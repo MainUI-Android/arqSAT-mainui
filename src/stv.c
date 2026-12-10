@@ -203,7 +203,9 @@ void stvEepromSet(const uint8_t data[128])
 
 static uint16_t* Rom;
 static unsigned ECChip;
-static uint8_t rsg_thingy, rsg_counter;
+// The counter one cartridge has at 0x04FFFFFC (STV_EC_CHIP_COUNTER), on while bit 0 written at
+// 0x04FFFFF0 is set.
+static uint8_t counter_on, counter_value;
 // The 315-5881's four registers at 0x04FFFFF0 (MAME's stv.cpp common_prot_r/w).
 static uint32_t a_bus[4];
 static uint32_t abus_protenable;
@@ -233,9 +235,9 @@ static void RomRead(uint32_t A, uint16_t* DB)
 		}
 		return;
 	}
-	if (A >= 0x04FFFFFC && rsg_thingy) {
-		*DB = (((((rsg_counter & 0x7F) << 1) + 0) << 8) | ((((rsg_counter & 0x7F) << 1) + 1) << 0)) & (0xF0F0 >> ((rsg_counter & 0x80) >> 5));
-		rsg_counter++;
+	if (A >= 0x04FFFFFC && counter_on) {
+		*DB = (((((counter_value & 0x7F) << 1) + 0) << 8) | ((((counter_value & 0x7F) << 1) + 1) << 0)) & (0xF0F0 >> ((counter_value & 0x80) >> 5));
+		counter_value++;
 	}
 }
 
@@ -267,9 +269,9 @@ static void RomWrite8(uint32_t A, uint16_t* DB)
 		ProtWrite(A, byte << shift, 0xFFu << shift);
 		return;
 	}
-	if (A >= 0x04FFFFF0 && ECChip == STV_EC_CHIP_RSG && (A & 1) && (A & ~1) == 0x04FFFFF0) {
-		rsg_thingy = *DB & 0x1;
-		rsg_counter = 0;
+	if (A >= 0x04FFFFF0 && ECChip == STV_EC_CHIP_COUNTER && (A & 1) && (A & ~1) == 0x04FFFFF0) {
+		counter_on = *DB & 0x1;
+		counter_value = 0;
 	}
 }
 
@@ -280,9 +282,9 @@ static void RomWrite16(uint32_t A, uint16_t* DB)
 		ProtWrite(A, (uint32_t) *DB << shift, 0xFFFFu << shift);
 		return;
 	}
-	if (A >= 0x04FFFFF0 && ECChip == STV_EC_CHIP_RSG && (A & ~1) == 0x04FFFFF0) {
-		rsg_thingy = *DB & 0x1;
-		rsg_counter = 0;
+	if (A >= 0x04FFFFF0 && ECChip == STV_EC_CHIP_COUNTER && (A & ~1) == 0x04FFFFF0) {
+		counter_on = *DB & 0x1;
+		counter_value = 0;
 	}
 }
 
@@ -333,7 +335,7 @@ void stvUpdateInput(int32_t elapsed_time)
 			const uint16_t tmp = Buttons[i];
 			// SW1, SW2, SW3
 			DataIn[i] ^= (((tmp & 0xA0) >> 1) | ((tmp & 0x50) << 1)) | ((tmp >> 10) & 0x01) | ((tmp >> 7) & 0x06);
-			if (control == STV_CONTROL_RSG) {
+			if (control == STV_CONTROL_COMBO) {
 				if (tmp & 0x1) {
 					DataIn[i] &= ~0x3;
 				}
@@ -568,8 +570,8 @@ void stvUnload(void)
 
 void stvReset(bool powering_up)
 {
-	rsg_thingy = 0;
-	rsg_counter = 0;
+	counter_on = 0;
+	counter_value = 0;
 	memset(a_bus, 0, sizeof(a_bus));
 	abus_protenable = 0;
 	abus_protkey = 0;
@@ -587,8 +589,8 @@ void stvReset(bool powering_up)
 
 void stvStateAction(struct StateMem* sm, bool load)
 {
-	STATE_VAR(sm, load, rsg_thingy);
-	STATE_VAR(sm, load, rsg_counter);
+	STATE_VAR(sm, load, counter_on);
+	STATE_VAR(sm, load, counter_value);
 	STATE_VAR(sm, load, a_bus);
 	STATE_VAR(sm, load, abus_protenable);
 	STATE_VAR(sm, load, abus_protkey);

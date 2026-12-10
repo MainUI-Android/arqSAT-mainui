@@ -1828,7 +1828,7 @@ static void BasicResults(uint32 res0, uint32 res1, uint32 res2, uint32 res3)
 }
 
 //
-// Should be closer to 600, but 500 is good enough for Magical Drop 3's intro, so
+// Should be closer to 600, but 500 is good enough for a 1997 puzzle game's intro, so
 // be more conservative to reduce the probability of breaking a game due
 // to CPU timing emulation deficiencies.
 //
@@ -2001,7 +2001,7 @@ static bool CheckEndMet(void)
  }
 
  //
- // Steam Heart's, it's always Steam Heart's...
+ // A 1998 vertical shooter's, it's always that one's...
  //
  if(CurPlayStart & 0x800000)
  {
@@ -3188,7 +3188,7 @@ sscpu_timestamp_t CDB_Update(sscpu_timestamp_t timestamp)
       CMD_EAT_CLOCKS((ResetSelPending & 0xAC) ? 400 : 300);
 
       //
-      // Half-assed handling of goofy games(e.g. USA release of "Independence Day") that issue a Get CD Device Connection command
+      // Half-assed handling of goofy games(e.g. the USA release of a 1997 film tie-in) that issue a Get CD Device Connection command
       // before the Reset Selector command resets it.
       //
       if((ResetSelPending & 0x3C) > 0x20 && CommandPending && (CData[0] >> 8) == COMMAND_GET_CDDEVCONN)
@@ -3935,7 +3935,7 @@ sscpu_timestamp_t CDB_Update(sscpu_timestamp_t timestamp)
      CMD_EAT_CLOCKS(8192 - 180);
 
      SWResetHIRQDeferred = HIRQ_MPED | HIRQ_EFLS | HIRQ_ECPY | HIRQ_EHST | HIRQ_ESEL | HIRQ_CMOK;
-     // If a stupid game(Tenchi Muyou Ryououki Gokuraku) tries to run a new command after the Initialize command's software reset process
+     // If a stupid game(a Japanese anime tie-in) tries to run a new command after the Initialize command's software reset process
      // begins but before it finishes, delay software reset HIRQ bit setting until the command generates its own HIRQ_CMOK(effectively collapsing two HIRQ_CMOKs
      // into one HIRQ_CMOK in the process).
      if(!CommandPending)

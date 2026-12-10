@@ -544,14 +544,19 @@ int main(int argc, char** argv)
 	if (getenv("SATRUN_PARK")) {
 		sh2IdleOn = atoi(getenv("SATRUN_PARK"));
 	}
-	// SATRUN_STV=zip[:parent zip]: an ST-V board with the game SATRUN_STVGAME names (part of its
-	// title), or with an empty slot for SATRUN_STV=none. The BIOS is then an ST-V one.
+	// SATRUN_STV=zip[:parent zip]: an ST-V board with the game SATRUN_STVGAME names (its MAME set's
+	// name, else part of one), or with an empty slot for SATRUN_STV=none. The BIOS is then an ST-V one.
 	if (getenv("SATRUN_STV")) {
 		const struct StvGame* g = NULL;
 		if (strcmp(getenv("SATRUN_STV"), "none")) {
 			size_t count;
 			const struct StvGame* games = stvGames(&count);
 			const char* want = getenv("SATRUN_STVGAME") ? getenv("SATRUN_STVGAME") : "";
+			for (size_t i = 0; i < count && !g; i++) {
+				if (!strcmp(games[i].name, want)) {
+					g = &games[i];
+				}
+			}
 			for (size_t i = 0; i < count && !g; i++) {
 				if (strstr(games[i].name, want)) {
 					g = &games[i];

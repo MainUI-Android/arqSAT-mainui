@@ -33,13 +33,15 @@ for e in entries('regiondb'):
     m = re.match(r'\{ \{ ([^}]*)\}, (\w+),', e)
     out.append('\t{ { %s }, %s },' % (m.group(1).strip().rstrip(','), m.group(2)))
 out.append('};\n')
-cartmap = {'CART_KOF95': 'CART_ROM_18811', 'CART_ULTRAMAN': 'CART_ROM_19367'}
+# Mednafen's two ROM cartridges are named for the games they came with: here they are found by the
+# FNV-1a of that name, and named for their ROMs.
+cartmap = {0x3AB065B6: 'CART_ROM_18811', 0x60BEF706: 'CART_ROM_19367'}
 out.append('static const struct { const char* sgid; uint32_t sgname_hash; int cart_type; uint8_t fd_id[16]; } cartdb[] = {')
 for e in entries('cartdb'):
     m = re.match(r'\{ ("[^"]*"|NULL|nullptr), ("[^"]*"|NULL), (\w+),', e)
     fd = re.search(r'\{ (0x[^}]*)\} \},?$', e)
     sgid = 'NULL' if m.group(1) == 'nullptr' else m.group(1)
-    out.append('\t{ %s, %s, %s%s },' % (sgid, '0' if m.group(2) == 'NULL' else '0x%08X' % fnv(m.group(2)[1:-1]), cartmap.get(m.group(3), m.group(3)), ', { %s }' % fd.group(1).strip() if fd else ', { 0 }'))
+    out.append('\t{ %s, %s, %s%s },' % (sgid, '0' if m.group(2) == 'NULL' else '0x%08X' % fnv(m.group(2)[1:-1]), cartmap.get(fnv(m.group(3)), m.group(3)), ', { %s }' % fd.group(1).strip() if fd else ', { 0 }'))
 out.append('};\n')
 out.append('static const struct { const char* sgid; uint32_t hacks; } hhdb[] = {')
 for e in entries('hhdb'):

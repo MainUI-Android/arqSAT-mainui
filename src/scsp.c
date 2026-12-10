@@ -1143,6 +1143,277 @@ static INLINE void DSPStep(const unsigned step)
 	}
 }
 
+#if defined(__aarch64__)
+#include "a64emit.h"
+
+// The program compiled for AArch64: a sample's steps as straight code, the fields of each step
+// constants. A step's pending memory access is known from the steps before it, so the code is for
+// the pending state the last step leaves; a sample entered with another runs the steps above.
+static uint32_t* DspCode;
+static bool DspCodeOk;
+static uint8_t DspEntryRead, DspEntryWrite;
+
+enum { DB = 0, DRAM = 1, DMDEC = 2, DMASK = 3, DRBP = 4, DIN = 5, DSH = 6, DSFT = 7, DFRC = 8, DY = 9, DADRS = 10,
+	DRWA = 11, DRV = 12, DWV = 13, DYS = 14, DINS = 15, DT0 = 16, DT1 = 17, DSMAX = 19, DSMIN = 20, DTEMP = 21, DT2 = 22, DEXT = 23 };
+
+#define DOFF(f) ((uint32_t) offsetof(__typeof__(SCSP.DSP), f))
+
+static void dspSext(struct A64* e, int rd, int rn, int bits) { a64_sbfm_w(e, rd, rn, 0, bits - 1); }
+static void dspUbfx(struct A64* e, int rd, int rn, int lsb, int width) { a64_ubfm_w(e, rd, rn, lsb, lsb + width - 1); }
+static void dspAsrv(struct A64* e, int rd, int rn, int rm) { a64(e, 0x1AC02800 | (rm << 16) | (rn << 5) | rd); }
+static void dspClz(struct A64* e, int rd, int rn) { a64(e, 0x5AC01000 | (rn << 5) | rd); }
+static void dspImm(struct A64* e, int rd, uint32_t v) { a64_mov_w_imm(e, rd, v); }
+
+static void dspCompileStep(struct A64* e, const struct DspOp* o, uint8_t* rp, uint8_t* wp, bool needAddr)
+{
+	const unsigned IRA = o->IRA;
+	if (IRA & 0x20) {
+		if (IRA & 0x10) {
+			if (!(IRA & 0xE)) {
+				a64_ldrh_w(e, DT0, DEXT, (IRA & 1) * 2);
+				a64_lsl_w_imm(e, DIN, DT0, 8);
+			}
+		} else {
+			a64_ldr_w(e, DIN, DB, DOFF(MIXS) + (IRA & 0xF) * 4);
+			a64_lsl_w_imm(e, DIN, DIN, 4);
+		}
+	} else {
+		a64_ldr_w(e, DIN, DB, DOFF(MEMS) + (IRA & 0x1F) * 4);
+	}
+	dspSext(e, DINS, DIN, 24);
+	switch (o->YSEL) {
+	case 0:
+		dspSext(e, DYS, DFRC, 13);
+		break;
+	case 1:
+		a64_ldrh_w(e, DYS, DB, DOFF(COEF) + o->CRA * 2);
+		dspSext(e, DYS, DYS, 13);
+		break;
+	case 2:
+		dspUbfx(e, DYS, DY, 11, 13);
+		dspSext(e, DYS, DYS, 13);
+		break;
+	default:
+		dspUbfx(e, DYS, DY, 4, 12);
+		break;
+	}
+	if (o->YRL) {
+		a64_and_w_imm(e, DY, DIN, 0xFFFFFF);
+	}
+	dspSext(e, DSH, DSFT, 26);
+	if (o->SHIFT) {
+		a64_lsl_w_imm(e, DSH, DSH, 1);
+	}
+	if (o->SAT) {
+		a64_cmp_w(e, DSH, DSMAX);
+		a64_csel_w(e, DSH, DSMAX, DSH, A64_GT);
+		a64_cmp_w(e, DSH, DSMIN);
+		a64_csel_w(e, DSH, DSMIN, DSH, A64_LT);
+	}
+	a64_and_w_imm(e, DSH, DSH, 0xFFFFFF);
+	if (o->FRCL) {
+		if (o->FSEL) {
+			a64_and_w_imm(e, DFRC, DSH, 0xFFF);
+		} else {
+			a64_lsr_w_imm(e, DFRC, DSH, 11);
+		}
+	}
+	a64_add_w_imm(e, DT0, DMDEC, o->TRA);
+	a64_and_w_imm(e, DT0, DT0, 0x7F);
+	a64_ldr_w_reg_lsl2(e, DT1, DTEMP, DT0);
+	dspSext(e, DT1, DT1, 24);
+	a64_smull(e, DT2, DYS, o->XSEL ? DINS : DT1);
+	a64_lsr_x_imm(e, DT2, DT2, 12);
+	if (o->ZMASK) {
+		const int sga = o->BSEL ? DSFT : DT1;
+		if (o->NEG) {
+			a64_sub_w(e, DT2, DT2, sga);
+		} else {
+			a64_add_w(e, DT2, DT2, sga);
+		}
+	}
+	a64_and_w_imm(e, DSFT, DT2, 0x3FFFFFF);
+	if (o->EWT) {
+		a64_lsr_w_imm(e, DT0, DSH, 8);
+		a64_strh_w(e, DT0, DB, DOFF(EFREG) + o->EWA * 2);
+	}
+	if (o->TWT) {
+		a64_add_w_imm(e, DT0, DMDEC, o->TWA);
+		a64_and_w_imm(e, DT0, DT0, 0x7F);
+		a64_str_w_reg_lsl2(e, DSH, DTEMP, DT0);
+	}
+	if (o->IWT) {
+		a64_str_w(e, DRV, DB, DOFF(MEMS) + o->IWA * 4);
+	}
+	if (*rp) {
+		a64(e, 0x78607800 | (DRWA << 16) | (DRAM << 5) | DT0);  // ldrh w, [RAM, RWAddr, lsl 1]
+		if (*rp == 2) {
+			a64_lsl_w_imm(e, DRV, DT0, 8);
+		} else {
+			// dspfloat_to_int()
+			dspUbfx(e, DT1, DT0, 11, 4);
+			a64_and_w_imm(e, DRV, DT0, 0x7FF);
+			a64(e, 0x32000000 | ((uint32_t) a64_logimm32(0x800) << 10) | (DRV << 5) | DT2);  // orr
+			a64_cmp_w_imm(e, DT1, 12);
+			a64_csel_w(e, DRV, DT2, DRV, A64_LO);
+			a64_lsl_w_imm(e, DRV, DRV, 19);
+			a64_sbfm_w(e, DT2, DT0, 15, 15);
+			a64_and_w_imm(e, DT2, DT2, 0xC0000000);
+			a64_eor_w(e, DRV, DRV, DT2);
+			dspImm(e, DT2, 11);
+			a64_cmp_w_imm(e, DT1, 11);
+			a64_csel_w(e, DT1, DT2, DT1, A64_HI);
+			a64_add_w_imm(e, DT1, DT1, 8);
+			dspAsrv(e, DRV, DRV, DT1);
+			a64_and_w_imm(e, DRV, DRV, 0xFFFFFF);
+		}
+		*rp = 0;
+	} else if (*wp) {
+		uint32_t* const skip = a64_tbnz(e, DRWA, 18);
+		a64(e, 0x78207800 | (DRWA << 16) | (DRAM << 5) | DWV);  // strh w, [RAM, RWAddr, lsl 1]
+		a64_patch(skip, e->p);
+		*wp = 0;
+	}
+	if (needAddr || o->MRT || o->MWT || *wp) {
+		a64_ldrh_w(e, DT0, DB, DOFF(MADRS) + o->MASA * 2);
+		if (o->NXADDR) {
+			a64_add_w_imm(e, DT0, DT0, 1);
+		}
+		if (o->ADRGB) {
+			dspSext(e, DT1, DADRS, 12);
+			a64_add_w(e, DT0, DT0, DT1);
+		}
+		if (!o->TABLE) {
+			a64_add_w(e, DT0, DT0, DMDEC);
+			a64_and_w(e, DT0, DT0, DMASK);
+		} else {
+			a64_and_w_imm(e, DT0, DT0, 0xFFFF);
+		}
+		a64_add_w(e, DT0, DT0, DRBP);
+		a64_and_w_imm(e, DRWA, DT0, 0x7FFFF);
+	}
+	if (o->MRT) {
+		*rp = 1 + o->NOFL;
+	}
+	if (o->MWT) {
+		*wp = 1;
+		if (o->NOFL) {
+			a64_lsr_w_imm(e, DWV, DSH, 8);
+		} else {
+			// int_to_dspfloat()
+			a64_lsl_w_imm(e, DT0, DSH, 8);
+			a64_asr_w_imm(e, DT1, DT0, 31);
+			a64_eor_w(e, DT2, DT0, DT1);
+			a64_lsl_w_imm(e, DT2, DT2, 1);
+			dspImm(e, DT1, 1u << 19);
+			a64_orr_w(e, DT2, DT2, DT1);
+			dspClz(e, DT2, DT2);
+			a64_cmp_w_imm(e, DT2, 12);
+			a64_cset_w(e, DT1, A64_EQ);
+			a64_sub_w(e, DT1, DT2, DT1);
+			dspImm(e, DWV, 19);
+			a64_sub_w(e, DT1, DWV, DT1);
+			dspAsrv(e, DT0, DT0, DT1);
+			a64_and_w_imm(e, DT1, DT0, 0x8000);
+			a64_and_w_imm(e, DT0, DT0, 0x7FF);
+			a64_orr_w(e, DT0, DT0, DT1);
+			a64_lsl_w_imm(e, DT2, DT2, 11);
+			a64_orr_w(e, DWV, DT0, DT2);
+			a64_and_w_imm(e, DWV, DWV, 0xFFFF);
+		}
+	}
+	if (o->ADRL) {
+		if (o->FSEL) {
+			a64_lsr_w_imm(e, DADRS, DSH, 12);
+		} else {
+			dspUbfx(e, DADRS, DINS, 16, 12);
+		}
+	}
+}
+
+static void DSPCompile(void)
+{
+	enum { SIZE = 1 << 17 };
+	if (!DspCode) {
+		DspCode = (uint32_t*) a64_code_alloc(SIZE);
+		if (!DspCode) {
+			DspCodeOk = false;
+			return;
+		}
+	}
+	const unsigned len = SCSP.DSP.Len;
+	unsigned steps[130], n = 0;
+	for (unsigned step = 0; step < len; step++) {
+		steps[n++] = step;
+	}
+	if (len < 128) {
+		steps[n++] = len;
+		if (len < 127) {
+			steps[n++] = 127;
+		}
+	}
+	// The pending state at the sample's start: what the last steps leave.
+	uint8_t rp = 0, wp = 0;
+	for (unsigned pass = 0; pass < 2; pass++) {
+		for (unsigned i = 0; i < n; i++) {
+			const struct DspOp* o = &DspOps[steps[i]];
+			if (rp) {
+				rp = 0;
+			} else {
+				wp = 0;
+			}
+			if (o->MRT) {
+				rp = 1 + o->NOFL;
+			}
+			if (o->MWT) {
+				wp = 1;
+			}
+		}
+	}
+	DspEntryRead = rp;
+	DspEntryWrite = wp;
+	struct A64 em = { DspCode, DspCode + SIZE / 4, false };
+	struct A64* const e = &em;
+	// (The arguments: the DSP, the sound RAM, MDEC_CT, the ring buffer's mask and start, EXTS.)
+	a64_stp_x_pre(e, DSMAX, DSMIN, SP, -32);
+	a64_stp_x(e, DTEMP, DT2, SP, 16);
+	a64_stp_x_pre(e, DEXT, 24, SP, -16);
+	a64_mov_x(e, DEXT, 5);
+	a64_ldr_w(e, DIN, DB, DOFF(INPUTS));
+	a64_ldr_w(e, DSFT, DB, DOFF(SFT_REG));
+	a64_ldrh_w(e, DFRC, DB, DOFF(FRC_REG));
+	a64_ldr_w(e, DY, DB, DOFF(Y_REG));
+	a64_ldrh_w(e, DADRS, DB, DOFF(ADRS_REG));
+	a64_ldr_w(e, DRWA, DB, DOFF(RWAddr));
+	a64_ldr_w(e, DRV, DB, DOFF(ReadValue));
+	a64_ldrh_w(e, DWV, DB, DOFF(WriteValue));
+	dspImm(e, DSMAX, 0x7FFFFF);
+	dspImm(e, DSMIN, 0xFF800000);
+	a64_add_x_imm(e, DTEMP, DB, DOFF(TEMP));
+	for (unsigned i = 0; i < n; i++) {
+		dspCompileStep(e, &DspOps[steps[i]], &rp, &wp, i == n - 1);
+	}
+	a64_str_w(e, DIN, DB, DOFF(INPUTS));
+	a64_str_w(e, DSFT, DB, DOFF(SFT_REG));
+	a64_strh_w(e, DFRC, DB, DOFF(FRC_REG));
+	a64_str_w(e, DY, DB, DOFF(Y_REG));
+	a64_strh_w(e, DADRS, DB, DOFF(ADRS_REG));
+	a64_str_w(e, DRWA, DB, DOFF(RWAddr));
+	a64_str_w(e, DRV, DB, DOFF(ReadValue));
+	a64_strh_w(e, DWV, DB, DOFF(WriteValue));
+	dspImm(e, DT0, rp);
+	a64_strb_w(e, DT0, DB, DOFF(ReadPending));
+	dspImm(e, DT0, wp);
+	a64_strb_w(e, DT0, DB, DOFF(WritePending));
+	a64_ldp_x_post(e, DEXT, 24, SP, 16);
+	a64_ldp_x(e, DTEMP, DT2, SP, 16);
+	a64_ldp_x_post(e, DSMAX, DSMIN, SP, 32);
+	a64_ret(e);
+	DspCodeOk = !em.full && rp == DspEntryRead && wp == DspEntryWrite;
+	__builtin___clear_cache((char*) DspCode, (char*) em.p);
+}
+#endif
+
 // An all-zero instruction only sets INPUTS, SFT_REG and RWAddr, which the next step sets again, and
 // finishes a pending memory read or write. So after the last nonzero instruction the first zero step
 // and step 127 leave the DSP as all the zero steps would.
@@ -1156,15 +1427,26 @@ static INLINE void RunDSP(void)
 		SCSP.DSP.Len = len;
 		SCSP.DSP.MPROG_Dirty = false;
 		DSPDecode();
+#if defined(__aarch64__)
+		DSPCompile();
+#endif
 	}
 	const unsigned len = SCSP.DSP.Len;
-	for (unsigned step = 0; step < len; step++) {
-		DSPStep(step);
-	}
-	if (len < 128) {
-		DSPStep(len);
-		if (len < 127) {
-			DSPStep(127);
+#if defined(__aarch64__)
+	if (LIKELY(DspCodeOk && SCSP.DSP.ReadPending == DspEntryRead && SCSP.DSP.WritePending == DspEntryWrite)) {
+		((void (*)(void*, uint16_t*, uint32_t, uint32_t, uint32_t, const uint16_t*)) DspCode)(
+			&SCSP.DSP, SCSP.RAM, SCSP.DSP.MDEC_CT, (0x2000u << SCSP.RBL) - 1, (uint32_t) SCSP.RBP << 12, SCSP.EXTS);
+	} else
+#endif
+	{
+		for (unsigned step = 0; step < len; step++) {
+			DSPStep(step);
+		}
+		if (len < 128) {
+			DSPStep(len);
+			if (len < 127) {
+				DSPStep(127);
+			}
 		}
 	}
 	if (!SCSP.DSP.MDEC_CT) {

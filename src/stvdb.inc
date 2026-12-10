@@ -14,7 +14,7 @@ static const struct StvGame StvGames[] =
 {
  // Broken(encryption)
  {
-  "Astra SuperStars",
+  "astrass",
   SMPC_AREA_JP,
   STV_CONTROL_6B,
   STV_EC_CHIP_315_5881,
@@ -36,7 +36,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Baku Baku Animal",
+  "bakubaku",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -54,7 +54,7 @@ static const struct StvGame StvGames[] =
 
  // Broken, needs extra sound board emulation
  {
-  "Batman Forever",
+  "batmanfr",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -76,7 +76,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Choro Q Hyper Racing 5",
+  "choroqhr",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -95,7 +95,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Columns '97",
+  "colmns97",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -110,7 +110,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Cotton 2",
+  "cotton2",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -129,7 +129,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Cotton Boomerang",
+  "cottonbm",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -147,7 +147,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Critter Crusher",
+  "critcrsh",
   SMPC_AREA_EU_PAL,
   STV_CONTROL_HAMMER,
   STV_EC_CHIP_NONE,
@@ -163,7 +163,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "DaeJeon! SanJeon SuJeon",
+  "sanjeon",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -188,7 +188,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Danchi de Hanafuda",
+  "danchih",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -205,7 +205,7 @@ static const struct StvGame StvGames[] =
 
  // TODO: needs special controller remapping?
  {
-  "Danchi de Quiz",
+  "danchiq",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -227,7 +227,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Dancing Fever Gold",
+  "dfeverg",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -262,7 +262,7 @@ static const struct StvGame StvGames[] =
 
  // Broken(encryption+compression)
  {
-  "Decathlete (V1.000)",
+  "decathlto",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_315_5838,
@@ -283,7 +283,7 @@ static const struct StvGame StvGames[] =
 
  // Broken(encryption+compression)
  {
-  "Decathlete (V1.001)",
+  "decathlt",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_315_5838,
@@ -301,7 +301,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Die Hard Arcade",
+  "diehard",
   SMPC_AREA_NA,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -318,7 +318,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Dynamite Deka",
+  "dnmtdeka",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -337,7 +337,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Ejihon Tantei Jimusyo",
+  "ejihon",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -356,7 +356,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Final Arch",
+  "finlarch",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -383,7 +383,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Final Fight Revenge",
+  "ffreveng",
   SMPC_AREA_JP,
   STV_CONTROL_6B,
   STV_EC_CHIP_315_5881,
@@ -404,7 +404,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Find Love",
+  "findlove",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -429,7 +429,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Funky Head Boxers",
+  "fhboxers",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -450,7 +450,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Golden Axe: The Duel",
+  "gaxeduel",
   SMPC_AREA_JP,
   STV_CONTROL_6B,
   STV_EC_CHIP_NONE,
@@ -470,7 +470,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Groove on Fight: Gouketsuji Ichizoku 3",
+  "groovef",
   SMPC_AREA_JP,
   STV_CONTROL_6B,
   STV_EC_CHIP_NONE,
@@ -490,7 +490,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Guardian Force",
+  "grdforce",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -508,7 +508,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Hashire Patrol Car",
+  "patocar",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -524,7 +524,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Karaoke Quiz Intro Don Don!",
+  "introdon",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -545,7 +545,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Magical Zunou Power",
+  "magzun",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -563,7 +563,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Maru-Chan de Goo!",
+  "maruchan",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -583,7 +583,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Mausuke no Ojama the World",
+  "mausuke",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -605,7 +605,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Microman Battle Charge",
+  "micrombc",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -625,7 +625,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Nerae Super Goal",
+  "supgoal",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -641,7 +641,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Othello Shiyouyo",
+  "othellos",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -657,7 +657,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Pebble Beach: The Great Shot",
+  "pblbeach",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -676,7 +676,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Pro Mahjong Kiwame S",
+  "kiwames",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -693,7 +693,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Purikura Daisakusen",
+  "prikura",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -709,7 +709,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Puyo Puyo Sun",
+  "puyosun",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -731,7 +731,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Puzzle & Action: BoMulEul Chajara",
+  "thuntk",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -754,11 +754,11 @@ static const struct StvGame StvGames[] =
    { 0x2800000, 0x0400000, STV_MAP_16BE, "bom210-13.ic5" },
   },
   0,
-  "sandr"
+  "sandor"
  },
 
  {
-  "Puzzle & Action: Sando-R",
+  "sandor",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -782,7 +782,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Puzzle & Action: Treasure Hunt",
+  "thunt",
   SMPC_AREA_NA,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -798,15 +798,15 @@ static const struct StvGame StvGames[] =
    { 0x1000000, 0x0400000, STV_MAP_16LE, "th-e-5.ic5" },
   },
   0,
-  "sandr"
+  "sandor"
  },
 
  // 0x0600EDBC
  {
-  "Radiant Silvergun",
+  "rsgun",
   SMPC_AREA_JP,
-  STV_CONTROL_RSG,
-  STV_EC_CHIP_RSG,
+  STV_CONTROL_COMBO,
+  STV_EC_CHIP_COUNTER,
   STV_ROMTWIDDLE_NONE,
   false,
   {
@@ -819,7 +819,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Sakura Taisen: Hanagumi Taisen Columns",
+  "hanagumi",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -842,7 +842,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Sea Bass Fishing",
+  "seabass",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -863,7 +863,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Shanghai: The Great Wall",
+  "shanhigw",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -876,7 +876,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Shienryu",
+  "shienryu",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -891,7 +891,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Sky Challenger",
+  "skychal",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -909,7 +909,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Soreyuke Anpanman Crayon Kids",
+  "sackids",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -928,7 +928,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Soukyu Gurentai",
+  "sokyugrt",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -946,7 +946,7 @@ static const struct StvGame StvGames[] =
 
  // Broken, needs custom BIOS and CD?
  {
-  "Sport Fishing 2",
+  "sfish2",
   SMPC_AREA_NA,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -963,7 +963,7 @@ static const struct StvGame StvGames[] =
 
  // Broken(encryption)
  {
-  "Steep Slope Sliders",
+  "sss",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_315_5881,
@@ -984,7 +984,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Stress Busters",
+  "stress",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1007,7 +1007,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Suiko Enbu",
+  "suikoenb",
   SMPC_AREA_JP,
   STV_CONTROL_6B,
   STV_EC_CHIP_NONE,
@@ -1028,7 +1028,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Super Major League",
+  "smleague",
   SMPC_AREA_NA,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1047,7 +1047,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Taisen Tanto-R Sashissu!!",
+  "sasissu",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1065,7 +1065,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Tatacot",
+  "tatacot",
   SMPC_AREA_JP,
   STV_CONTROL_HAMMER,
   STV_EC_CHIP_NONE,
@@ -1082,7 +1082,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Technical Bowling",
+  "techbowl",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1099,7 +1099,7 @@ static const struct StvGame StvGames[] =
 
  // Broken(encryption)
  {
-  "Tecmo World Cup '98",
+  "twcup98",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_315_5881,
@@ -1118,7 +1118,7 @@ static const struct StvGame StvGames[] =
 
  // Broken(encryption)
  {
-  "Touryuu Densetsu Elan Doree",
+  "elandore",
   SMPC_AREA_JP,
   STV_CONTROL_6B,
   STV_EC_CHIP_315_5881,
@@ -1138,7 +1138,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Virtua Fighter Kids",
+  "vfkids",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1160,7 +1160,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Virtua Fighter Remix",
+  "vfremix",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1181,7 +1181,7 @@ static const struct StvGame StvGames[] =
 
  // Broken(needs special controller)
  {
-  "Virtual Mahjong",
+  "vmahjong",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1201,7 +1201,7 @@ static const struct StvGame StvGames[] =
 
  // Broken(needs special controller)
  {
-  "Virtual Mahjong 2: My Fair Lady",
+  "myfairld",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1220,7 +1220,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Winter Heat",
+  "winterht",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1241,7 +1241,7 @@ static const struct StvGame StvGames[] =
 
  // Broken
  {
-  "Yatterman Plus",
+  "yattrmnp",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,
@@ -1270,7 +1270,7 @@ static const struct StvGame StvGames[] =
  },
 
  {
-  "Zen Nippon Pro-Wrestling Featuring Virtua",
+  "znpwfv",
   SMPC_AREA_JP,
   STV_CONTROL_3B,
   STV_EC_CHIP_NONE,

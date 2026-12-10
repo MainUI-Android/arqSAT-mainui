@@ -389,7 +389,7 @@ struct LineBuffers {
 	};
 	_Alignas(16) uint8_t lc[704];
 };
-static struct LineBuffers LineBuf[2];
+static struct LineBuffers LineBuf[3];
 static _Thread_local struct LineBuffers* LBuf;
 #define LB (*LBuf)
 
@@ -3227,28 +3227,45 @@ static NO_INLINE void LinePaint(const uint16_t out_line, const uint16_t vdp2_lin
 
 #include "vdp2_tables.inc"
 
-// ---- A second thread drawing lines: the drawing thread gives it a line when it's free (Job), and
+// ---- A second thread drawing lines: the drawing thread gives it a line when it's free (Jobs), and
 // before a command that changes what lines are drawn from waits for it or takes back a line it
-// hasn't started (JobsDone). Not for a larger picture or the GPU's mixing.
+// hasn't started (JobsDone). The emulation, waiting for a frame's end, takes lines too. Not for a
+// larger picture or the GPU's mixing.
 
 enum { JOB_EMPTY, JOB_POSTED, JOB_TAKEN };
+enum { JOBS = 2 };
 static struct {
 	struct LineIn in;
 	uint16_t out_line, vdp2_line;
 	bool field;
-} Job;
-static atomic_int JobState;
+} Job[JOBS];
+static atomic_int JobState[JOBS];
 static atomic_bool HelperAsleep, HelperQuit;
 static sem_t HelperSem;
 static pthread_t HelperThread;
 static int HelperStarted;  // 1 running, -1 couldn't be
 static bool HelperWanted, HelperThisFrame;
 
-static void JobRun(struct LineBuffers* lb)
+static void JobRun(unsigned j, struct LineBuffers* lb)
 {
 	LBuf = lb;
-	PLp = &Job.in;
-	LinePaint(Job.out_line, Job.vdp2_line, Job.field);
+	PLp = &Job[j].in;
+	LinePaint(Job[j].out_line, Job[j].vdp2_line, Job[j].field);
+}
+
+// A posted line drawn here, if there's one.
+static bool JobTake(struct LineBuffers* lb)
+{
+	for (unsigned j = 0; j < JOBS; j++) {
+		int posted = JOB_POSTED;
+		if (atomic_load_explicit(&JobState[j], memory_order_relaxed) == JOB_POSTED &&
+			atomic_compare_exchange_strong_explicit(&JobState[j], &posted, JOB_TAKEN, memory_order_acquire, memory_order_relaxed)) {
+			JobRun(j, lb);
+			atomic_store_explicit(&JobState[j], JOB_EMPTY, memory_order_release);
+			return true;
+		}
+	}
+	return false;
 }
 
 static void* HelperEntry(void* arg)
@@ -3256,17 +3273,13 @@ static void* HelperEntry(void* arg)
 	(void) arg;
 	unsigned idle = 0;
 	for (;;) {
-		int posted = JOB_POSTED;
-		if (atomic_load_explicit(&JobState, memory_order_relaxed) == JOB_POSTED &&
-			atomic_compare_exchange_strong_explicit(&JobState, &posted, JOB_TAKEN, memory_order_acquire, memory_order_relaxed)) {
-			JobRun(&LineBuf[1]);
-			atomic_store_explicit(&JobState, JOB_EMPTY, memory_order_release);
+		if (JobTake(&LineBuf[1])) {
 			idle = 0;
 		} else if (atomic_load_explicit(&HelperQuit, memory_order_relaxed)) {
 			return NULL;
 		} else if (++idle > 2000) {
 			atomic_store(&HelperAsleep, true);
-			if (atomic_load(&JobState) != JOB_POSTED) {
+			if (atomic_load(&JobState[0]) != JOB_POSTED && atomic_load(&JobState[1]) != JOB_POSTED) {
 				struct timespec t;
 				clock_gettime(CLOCK_REALTIME, &t);
 				t.tv_nsec += 1000000;
@@ -3285,15 +3298,17 @@ static void* HelperEntry(void* arg)
 
 static void JobsDone(void)
 {
-	int posted = JOB_POSTED;
-	if (atomic_load_explicit(&JobState, memory_order_acquire) == JOB_EMPTY) {
-		return;
-	}
-	if (atomic_compare_exchange_strong_explicit(&JobState, &posted, JOB_EMPTY, memory_order_acquire, memory_order_relaxed)) {
-		JobRun(&LineBuf[0]);
-		return;
-	}
-	while (atomic_load_explicit(&JobState, memory_order_acquire) != JOB_EMPTY) {
+	for (unsigned j = 0; j < JOBS; j++) {
+		int posted = JOB_POSTED;
+		if (atomic_load_explicit(&JobState[j], memory_order_acquire) == JOB_EMPTY) {
+			continue;
+		}
+		if (atomic_compare_exchange_strong_explicit(&JobState[j], &posted, JOB_EMPTY, memory_order_acquire, memory_order_relaxed)) {
+			JobRun(j, &LineBuf[0]);
+			continue;
+		}
+		while (atomic_load_explicit(&JobState[j], memory_order_acquire) != JOB_EMPTY) {
+		}
 	}
 }
 
@@ -3303,17 +3318,20 @@ static atomic_int_least32_t DrawCounter;
 static void DrawLine(const uint16_t out_line, const uint16_t vdp2_line, const bool field)
 {
 	LineBook(vdp2_line, field);
-	if (HelperThisFrame && vdp2_line != 0xFFFF && atomic_load_explicit(&DrawCounter, memory_order_relaxed) > 1 &&
-		atomic_load_explicit(&JobState, memory_order_acquire) == JOB_EMPTY) {
-		Job.in = Line;
-		Job.out_line = out_line;
-		Job.vdp2_line = vdp2_line;
-		Job.field = field;
-		atomic_store_explicit(&JobState, JOB_POSTED, memory_order_release);
-		if (atomic_load(&HelperAsleep)) {
-			sem_post(&HelperSem);
+	if (HelperThisFrame && vdp2_line != 0xFFFF && atomic_load_explicit(&DrawCounter, memory_order_relaxed) > 1) {
+		for (unsigned j = 0; j < JOBS; j++) {
+			if (atomic_load_explicit(&JobState[j], memory_order_acquire) == JOB_EMPTY) {
+				Job[j].in = Line;
+				Job[j].out_line = out_line;
+				Job[j].vdp2_line = vdp2_line;
+				Job[j].field = field;
+				atomic_store_explicit(&JobState[j], JOB_POSTED, memory_order_release);
+				if (atomic_load(&HelperAsleep)) {
+					sem_post(&HelperSem);
+				}
+				return;
+			}
 		}
-		return;
 	}
 	LBuf = &LineBuf[0];
 	PLp = &Line;
@@ -3703,6 +3721,9 @@ void VDP2REND_EndFrame(void)
 	FramesEnded++;
 	const uint32_t need = FramesEnded - DelayThis;
 	while (UNLIKELY((int32_t) (atomic_load_explicit(&FramesDrawn, memory_order_acquire) - need) < 0)) {
+		if (Threaded) {
+			JobTake(&LineBuf[2]);
+		}
 	}
 	if (DelayThis && DelayLast) {
 		ShowLate(&LateFrame[FramesEnded & 1], FrontFrame);

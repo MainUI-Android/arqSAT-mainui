@@ -13,10 +13,11 @@
 
 struct StateMem;
 
-enum { STV_CONTROL_3B, STV_CONTROL_6B, STV_CONTROL_HAMMER, STV_CONTROL_RSG };
+// STV_CONTROL_COMBO: four buttons, each pressing two or all three of the first three switches.
+enum { STV_CONTROL_3B, STV_CONTROL_6B, STV_CONTROL_HAMMER, STV_CONTROL_COMBO };
 enum { STV_MAP_BYTE, STV_MAP_16LE, STV_MAP_16BE };
 enum { STV_ROMTWIDDLE_NONE, STV_ROMTWIDDLE_SANJEON };
-enum { STV_EC_CHIP_NONE, STV_EC_CHIP_315_5881, STV_EC_CHIP_315_5838, STV_EC_CHIP_RSG };
+enum { STV_EC_CHIP_NONE, STV_EC_CHIP_315_5881, STV_EC_CHIP_315_5838, STV_EC_CHIP_COUNTER };
 
 // A ROM file's place in the cartridge: its offset, size and byte layout.
 struct StvRom {
@@ -28,7 +29,7 @@ struct StvRom {
 };
 
 struct StvGame {
-	const char* name;
+	const char* name;  // MAME's name for the set (astrass), for the log and satrun
 	unsigned area;
 	unsigned control;
 	unsigned ec_chip;
