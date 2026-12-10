@@ -1372,7 +1372,7 @@ static void DSPCompile(void)
 	}
 	DspEntryRead = rp;
 	DspEntryWrite = wp;
-	struct A64 em = { DspCode, DspCode + SIZE / 4, false };
+	struct A64 em = { .p = DspCode, .end = DspCode + SIZE / 4 };
 	struct A64* const e = &em;
 	// (The arguments: the DSP, the sound RAM, MDEC_CT, the ring buffer's mask and start, EXTS.)
 	a64_stp_x_pre(e, DSMAX, DSMIN, SP, -32);
@@ -2140,6 +2140,8 @@ void SOUND_StateAction(struct StateMem* sm, bool load)
 		for (unsigned i = 0; i < 32; i++) {
 			SCSP.Slots[i].EnvLevel &= 0x3FF;
 			SCSP.Slots[i].EnvPhase &= 0x3;
+			SCSP.Slots[i].ToDSPSelect &= 0xF;
+			SCSP.Slots[i].ToDSPLevel &= 0x7;
 		}
 		SCSP.SlotMonitorWhich &= 0x1F;
 		SCSP.MIDI.InputRP &= 0x3;

@@ -631,6 +631,24 @@ static bool RestoreEvents(const int32_t* times, const uint8_t* order)
 	return true;
 }
 
+// After a state is loaded, the bus's fields, which the machine keeps outside the SH-2s' structs (the
+// SH-2s check their own, sh2.c loadedCheck()), brought back to what the machine itself leaves there.
+// A no-op for any state it saved.
+static __attribute__((cold)) void busLoaded(void)
+{
+	// The bus time keeps up with the master's (sh2RunSlice() takes the later of the two after each step),
+	// and the frame's end moves both back together. A crafted one far from it would overflow, or have the
+	// events run for minutes to catch up: it's kept within 2^21 clocks of the master's, which the master's
+	// own check keeps within 2^21 of 0.
+	enum { NEAR = 1 << 21 };
+	const int64_t t = CPU[0].timestamp;
+	SH7095_mem_timestamp = (int32_t) MIN(MAX((int64_t) SH7095_mem_timestamp, t - NEAR), t + NEAR);
+	// The bus is locked only inside a TAS.B, from its read to its write, and a state holds whole
+	// instructions (sh2SlaveSettle()). A lock left on would hold the SH-2s' DMA off for good.
+	SH7095_BusLock = 0;
+	// (SH7095_DB, the last value on the data bus, can be any 32 bits.)
+}
+
 bool satStateAction(struct StateMem* sm, bool load)
 {
 	static const char magic[8] = "armSAT3";
@@ -672,6 +690,9 @@ bool satStateAction(struct StateMem* sm, bool load)
 	STATE_VAR(sm, load, BackupRAM);
 	sh2StateAction(&CPU[0], sm, load);
 	sh2StateAction(&CPU[1], sm, load);
+	if (load) {
+		busLoaded();
+	}
 	SCU_StateAction(sm, load);
 	SMPC_StateAction(sm, load);
 	CDB_StateAction(sm, load);
