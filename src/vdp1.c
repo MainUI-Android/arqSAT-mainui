@@ -182,7 +182,7 @@ static uint32_t InstantDrawSanityLimit;  // HORRIBLEHACK_VDP1INSTANT
 static uint16_t VRAM[0x40000];
 static uint16_t FB[2][0x20000];
 // The VRAM the drawing reads its textures and gouraud tables from: the VRAM, or the worker's copy
-// (Fastest's worker, below).
+// (Turbo's worker, below).
 static const uint16_t* DrawVram = VRAM;
 // Running a command on the worker's side: no timing kept.
 static _Thread_local bool V1Replay;
@@ -843,7 +843,7 @@ static INLINE bool GpuDraws(void)
 	return vdp1GlOn() && !(TVMR & (TVMR_8BPP | TVMR_ROTATE)) && !(FBCR & FBCR_DIE);
 }
 
-// Fastest: with the GPU drawing, the software doesn't plot a primitive's pixels: it takes the time
+// Turbo: with the GPU drawing, the software doesn't plot a primitive's pixels: it takes the time
 // they'd have taken, more or less (its lines' lengths, the part of it inside the system clip, and
 // the modes that read the frame buffer), and the frame buffer the game can read isn't drawn into.
 static bool GpuSkipPrim;
@@ -851,7 +851,7 @@ static int32_t GpuCycles;
 
 static INLINE bool GpuSkips(void)
 {
-	return satMode == SAT_MODE_FASTEST && GpuDraws();
+	return satMode == SAT_MODE_TURBO && GpuDraws();
 }
 
 static int32_t SkipCycles(const struct line_vertex* p, const unsigned corners, const uint16_t mode, const int32_t lines, const int32_t clipX, const int32_t clipY)
@@ -1694,7 +1694,7 @@ static int32_t (*const resume_table[0x8])(const uint16_t* cmd_data) = {
 	RESUME_Polygon, RESUME_Line, RESUME_Line, RESUME_Line,
 };
 
-// ---- Fastest's worker: with the software drawing, the drawing commands run on a thread of their own
+// ---- Turbo's worker: with the software drawing, the drawing commands run on a thread of their own
 // while the emulation goes on with the time they're estimated to take (as with the GPU's drawing).
 // The worker runs them as DoDrawing() does without the timing, so the drawing's state (LineData,
 // PrimData, the clips and local coordinates) is its own while it's on; it reads the VRAM from its
@@ -1952,7 +1952,7 @@ void VDP1_Init(void)
 	}
 	SS_SetPhysMemMap(0x05C00000, 0x05C7FFFF, VRAM, sizeof(VRAM), true);
 	// (ARQ_SAT_VDP1THREAD=0 keeps the drawing on the emulation's thread, with the same results.)
-	V1Allowed = satMode == SAT_MODE_FASTEST;
+	V1Allowed = satMode == SAT_MODE_TURBO;
 	V1Threaded = sysconf(_SC_NPROCESSORS_ONLN) >= 3 && !(getenv("ARQ_SAT_VDP1THREAD") && !atoi(getenv("ARQ_SAT_VDP1THREAD")));
 	vb_status = false;
 	hb_status = false;

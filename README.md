@@ -59,14 +59,14 @@ The core's Mode option (it takes effect on the next start; `SATRUN_MODE` for `sa
 - **Fast:** Balanced with turns of 256 cycles, and without the SH-2s' data cache for the work RAMs
   and the BIOS (reads come straight from memory). About a quarter to a third faster than Exact on a
   Raspberry Pi 5.
-- **Fastest:** Fast without the timing the other modes share. With the recompiler, an instruction
+- **Turbo:** Fast without the timing the other modes share. With the recompiler, an instruction
   takes one cycle whatever it would wait on, the work RAM is read and written in line, and an SH-2's
   turn ends only where a block of code does. The VDP1 takes an estimate of its drawing's time, and
   with the software renderer its drawing runs on a thread of its own (`ARQ_SAT_VDP1THREAD=0` keeps it
   on the emulation's thread, with the same results). It trades accuracy for speed: its results are not checked against the
   other modes, and it is still being built.
 
-In Fast and Fastest the sound CPU and chip run on a thread of their own, with the same results as on
+In Fast and Turbo the sound CPU and chip run on a thread of their own, with the same results as on
 the emulation's thread (`ARQ_SAT_SOUNDTHREAD=0` keeps them there).
 
 On AArch64 and x86-64 the SH-2s and the SCU DSP's programs are recompiled in every mode (`ARQ_SAT_JIT=0` and

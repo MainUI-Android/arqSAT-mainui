@@ -1849,7 +1849,7 @@ static void RunSoundTo(const int64_t until)
 	}
 }
 
-// ---- The sound thread (Fast and Fastest): the sound CPU and chip run on a thread of their own, each
+// ---- The sound thread (Fast and Turbo): the sound CPU and chip run on a thread of their own, each
 // SOUND_Update()'s time handed to it in turn, and the emulation waits for it to have run them all
 // wherever either side touches the other (the SH-2s' reads of the chip and its RAM and writes of the
 // chip; their writes of its RAM are handed to it in turn too), the

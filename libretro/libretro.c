@@ -186,9 +186,9 @@ static struct retro_core_option_v2_category categories[] = {
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_sat_mode", "Mode", NULL,
-		"Exact follows the hardware's timing. Balanced and Fast loosen it for speed. Fastest is inaccurate: it drops "
+		"Exact follows the hardware's timing. Balanced and Fast loosen it for speed. Turbo is inaccurate: it drops "
 		"timing the others keep. Applies when a game next starts.",
-		NULL, "system", CHOICES({ "Exact", NULL }, { "Balanced", NULL }, { "Fast", NULL }, { "Fastest", NULL }), "Exact" },
+		NULL, "system", CHOICES({ "Exact", NULL }, { "Balanced", NULL }, { "Fast", NULL }, { "Fastest", "Turbo" }), "Exact" },
 	{ "arq_sat_region", "System Region", "Region", "Auto takes the disc's. Applies when a game next starts.",
 		NULL, "system", CHOICES({ "Auto", NULL }, { "Japan", NULL }, { "North America", NULL }, { "Europe", NULL }), "Auto" },
 	{ "arq_sat_bios", "BIOS", NULL,

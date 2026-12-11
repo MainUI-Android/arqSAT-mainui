@@ -269,8 +269,8 @@ int satMode = SAT_MODE_EXACT;
 
 int satModeNamed(const char* name)
 {
-	if (name && (!strcasecmp(name, "fastest") || !strcasecmp(name, "inaccurate"))) {
-		return SAT_MODE_FASTEST;
+	if (name && (!strcasecmp(name, "turbo") || !strcasecmp(name, "fastest") || !strcasecmp(name, "inaccurate"))) {
+		return SAT_MODE_TURBO;
 	} else if (name && !strcasecmp(name, "fast")) {
 		return SAT_MODE_FAST;
 	} else if (name && !strcasecmp(name, "balanced")) {
