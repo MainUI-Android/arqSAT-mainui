@@ -66,7 +66,7 @@ set_target_properties(arq_sat PROPERTIES C_VISIBILITY_PRESET hidden)
 set_source_files_properties(src/cdb.c PROPERTIES COMPILE_OPTIONS "-Wno-implicit-fallthrough;-Wno-type-limits;-Wno-sign-compare")
 set_source_files_properties(src/periph.c src/smpc.c src/vdp1.c PROPERTIES COMPILE_OPTIONS -Wno-implicit-fallthrough)
 set_source_files_properties(src/stv.c PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
-set_source_files_properties(arqulators/deps/libco/libco.c PROPERTIES COMPILE_OPTIONS -Wno-parentheses)
+set_source_files_properties(arqulators/deps/libco/libco.c PROPERTIES COMPILE_OPTIONS "-Wno-parentheses;-fno-lto")
 
 # The GPU renderer (src/vdp1_gl.c) draws with Arqulators' gfx, on Vulkan or GL, and its shaders are compiled
 # to SPIR-V, and to GLSL for GL, as it builds. gfx needs C++ for AMD's Vulkan Memory Allocator.

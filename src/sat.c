@@ -649,10 +649,31 @@ static __attribute__((cold)) void busLoaded(void)
 	// (SH7095_DB, the last value on the data bus, can be any 32 bits.)
 }
 
+// Where the cart's type is in a state, from its start (set by each save or measure).
+static size_t CartTypeAt;
+
+// Whether a state is long enough for this machine and for its cart, looked at before any of it is
+// loaded: a part refused half way would leave the machine half overwritten.
+static bool stateFits(const struct StateMem* sm)
+{
+	struct StateMem measure = { NULL, 0, 0, false };
+	satStateAction(&measure, false);
+	if (sm->pos > sm->len || sm->len - sm->pos < measure.pos) {
+		return false;
+	}
+	int type;
+	memcpy(&type, sm->data + sm->pos + CartTypeAt, sizeof(type));
+	return type == CART_Type();
+}
+
 bool satStateAction(struct StateMem* sm, bool load)
 {
 	static const char magic[8] = "armSAT3";
-	if (!load) {
+	const size_t start = sm->pos;
+	if (load && !stateFits(sm)) {
+		return false;
+	}
+	if (!load && sm->data) {
 		sh2SlaveSettle();
 	}
 	char m[8];
@@ -699,6 +720,9 @@ bool satStateAction(struct StateMem* sm, bool load)
 	VDP1_StateAction(sm, load);
 	VDP2_StateAction(sm, load);
 	SOUND_StateAction(sm, load);
+	if (!load) {
+		CartTypeAt = sm->pos - start;
+	}
 	CART_StateAction(sm, load);
 	if (load) {
 		if (sm->failed) {

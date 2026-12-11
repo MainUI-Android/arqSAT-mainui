@@ -120,6 +120,9 @@ void cdbl_chip_reset(void) {
 /* After a state load: the DMAC serves no request, and the channels are found again as the clock
  * next moves. The saved TCNTs are those read at the clock (cdbl_chip_settle before saving). */
 void cdbl_chip_loaded(void) {
+    for (unsigned channel = 0; channel < 5; ++channel)
+        if (C.shifts[channel] >= 64 && C.shifts[channel] != NOT_COUNTING)
+            C.shifts[channel] = NOT_COUNTING;
     C.servicing = false;
     C.stale_shifts = ALL_CHANNELS;
     C.timers_seen = C.clock;

@@ -2656,6 +2656,15 @@ void VDP1_StateAction(struct StateMem* sm, bool load)
 	STATE_VAR(sm, load, LineData);
 	LineData.tffn = tffn;
 	if (load) {
+		stateBool(&FBDrawWhich);
+		stateBool(&FBManualPending);
+		stateBool(&FBVBErasePending);
+		stateBool(&FBVBEraseActive);
+		stateBool(&DrawingActive);
+		stateBool(&vb_status);
+		stateBool(&hb_status);
+		stateBool(&vbcdpending);
+		stateBool(&EraseParams.rot8);
 		CurCommandAddr &= 0x3FFFF;
 		if (RetCommandAddr >= 0) {
 			RetCommandAddr &= 0x3FFFF;

@@ -48,7 +48,8 @@ folder.
 
 ## Modes
 
-The core's Mode option (it takes effect on the next start; `SATRUN_MODE` for `satrun`):
+The core's Mode option, Fast by default (it takes effect on the next start; `SATRUN_MODE` for
+`satrun`, Exact by default):
 
 - **Exact:** Mednafen's results with its instruction-cache emulation, which Mednafen turns on only
   for a list of games, on for every game: instruction fetches go through the SH-2s' cache, and the

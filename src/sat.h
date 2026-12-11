@@ -63,6 +63,11 @@ struct StateMem {
 };
 void stateBytes(struct StateMem* sm, bool load, void* p, size_t n);
 #define STATE_VAR(sm, load, v) stateBytes((sm), (load), &(v), sizeof(v))
+// A bool from a loaded state's bytes, which may hold any value, as 0 or 1.
+static inline void stateBool(bool* b)
+{
+	*b = *(const unsigned char*) b != 0;
+}
 
 // How closely the emulation follows the hardware. Exact gives Mednafen's results. Balanced runs the
 // chips in longer steps: DMA that isn't running doesn't tick, the sound CPU and chip catch up every 512

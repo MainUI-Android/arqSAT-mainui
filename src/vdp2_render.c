@@ -3518,8 +3518,10 @@ static void WaitIdle(void)
 	while (UNLIKELY(atomic_load_explicit(&WQ_Head, memory_order_acquire) != WQ_WritePos)) {
 		SleepMS(1);
 	}
-	while (UNLIKELY(atomic_load_explicit(&JobState, memory_order_acquire) != JOB_EMPTY)) {
-		SleepMS(1);
+	for (unsigned j = 0; j < JOBS; j++) {
+		while (UNLIKELY(atomic_load_explicit(&JobState[j], memory_order_acquire) != JOB_EMPTY)) {
+			SleepMS(1);
+		}
 	}
 }
 

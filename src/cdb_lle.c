@@ -209,15 +209,76 @@ void CDBLLE_Write(uint32_t offset, uint16_t db, uint16_t mask)
 	irqOut();
 }
 
+// After a state is loaded, what indexes an array, divides or shifts brought into range, and the bools
+// to 0 or 1. A no-op for any state the board saved.
+static __attribute__((cold)) void cdblChecked(void)
+{
+	CdblIface* const i = &cdbl.iface;
+	i->port_head %= CDBL_PORT_WORDS;
+	i->port_count = MIN(i->port_count, (unsigned) CDBL_PORT_WORDS);
+	i->read_at %= CDBL_FIFO_WORDS;
+	i->write_at %= CDBL_FIFO_WORDS;
+	i->sector_size = MIN(i->sector_size, (unsigned) CDBL_SECTOR_BYTES);
+	i->sector_taken = MIN(i->sector_taken, i->sector_size);
+	stateBool(&i->servicing);
+	CdblLink* const l = &cdbl.link;
+	l->count = MIN(l->count, (unsigned) CDBL_LINK_FRAME);
+	l->done = MIN(l->done, l->count + 1);
+	l->sent_count = MIN(l->sent_count, (unsigned) sizeof l->sent);
+	for (unsigned k = 0; k < CDBL_LINK_FRAME; k++) {
+		stateBool(&l->strobes[k].comsync);
+	}
+	stateBool(&l->active);
+	stateBool(&l->sync);
+	CdblDrive* const d = &cdbl.drive;
+	if (d->speed != 1 && d->speed != 2) {
+		d->speed = 2;
+	}
+	stateBool(&d->present);
+	stateBool(&d->closing);
+	stateBool(&d->seeking);
+	stateBool(&d->backward);
+	if (cdbl.pipe.loaded > 17) {
+		cdbl.pipe.loaded = 0;
+	}
+	stateBool(&cdbl.pipe.fetched);
+	stateBool(&cdbl.pipe.waits);
+	stateBool(&cdbl.cpu.holding);
+	stateBool(&cdbl.cpu.recheck);
+	stateBool(&cdbl.cpu.test_irq);
+	CdblChip* const c = &cdbl.chip;
+	for (unsigned k = 0; k < 4; k++) {
+		stateBool(&c->dma[k].te_read);
+	}
+	for (unsigned k = 0; k < 8; k++) {
+		stateBool(&c->irq_line[k]);
+		stateBool(&c->irq_latched[k]);
+	}
+	stateBool(&c->dma_fault);
+	stateBool(&c->user_break);
+	stateBool(&c->servicing);
+	stateBool(&c->row_open);
+	stateBool(&c->sci0.transmitting);
+	stateBool(&c->sci1.queued);
+	stateBool(&cdbl.timing);
+	stateBool(&cdbl.in_slot);
+	stateBool(&cdbl.entering);
+	stateBool(&cdbl.cpu_fault);
+	stateBool(&cdbl.taking_fault);
+	stateBool(&cdbl.in_fault_entry);
+	stateBool(&cdbl.failed);
+}
+
 void CDBLLE_StateAction(struct StateMem* sm, bool load)
 {
-	if (!load)
+	if (!load && sm->data)
 		cdbl_chip_settle();
 	STATE_VAR(sm, load, cdbl);
 	STATE_VAR(sm, load, HirqMask);
 	STATE_VAR(sm, load, Command);
 	STATE_VAR(sm, load, Fraction);
 	if (load) {
+		cdblChecked();
 		RawAddress = ~0u;
 		cdbl_loaded();
 		irqOut();
