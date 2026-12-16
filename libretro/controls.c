@@ -40,6 +40,8 @@ static bool analog[PLAYERS], selectHeld[PLAYERS];
 static bool latched[PLAYERS], latchHeld[PLAYERS];
 static int16_t latchedThrottle[PLAYERS];
 static bool analogAtStart = true;
+// Stick as D-Pad: the stick (RETRO_DEVICE_INDEX_ANALOG_LEFT or _RIGHT) that presses the D-pad, or -1.
+static int dpadStick = RETRO_DEVICE_INDEX_ANALOG_LEFT;
 
 // Mednafen's per-port crosshair colours (ss.input.portN.gun_chairs).
 static const uint32_t crosshairColour[PLAYERS] = {
@@ -51,6 +53,45 @@ void controlsCallbacks(retro_environment_t environment, retro_input_poll_t poll,
 	environ_cb = environment;
 	poll_cb = poll;
 	state_cb = state;
+}
+
+// Names each input for the frontend's controls menu, the sticks as Stick as D-Pad has them.
+static void describe(retro_environment_t cb)
+{
+	static const struct {
+		unsigned id;
+		const char* name;
+	} buttons[] = {
+		{ RETRO_DEVICE_ID_JOYPAD_LEFT, "D-Pad Left" }, { RETRO_DEVICE_ID_JOYPAD_UP, "D-Pad Up" },
+		{ RETRO_DEVICE_ID_JOYPAD_DOWN, "D-Pad Down" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
+		{ RETRO_DEVICE_ID_JOYPAD_B, "A" }, { RETRO_DEVICE_ID_JOYPAD_A, "B" }, { RETRO_DEVICE_ID_JOYPAD_R, "C" },
+		{ RETRO_DEVICE_ID_JOYPAD_Y, "X" }, { RETRO_DEVICE_ID_JOYPAD_X, "Y" }, { RETRO_DEVICE_ID_JOYPAD_L, "Z" },
+		{ RETRO_DEVICE_ID_JOYPAD_L2, "L" }, { RETRO_DEVICE_ID_JOYPAD_R2, "R" }, { RETRO_DEVICE_ID_JOYPAD_START, "Start" },
+		{ RETRO_DEVICE_ID_JOYPAD_SELECT, "Select (3D Control Pad: Analog / Digital; ST-V: Coin)" },
+		{ RETRO_DEVICE_ID_JOYPAD_L3, "L3 (ST-V: Test)" },
+		{ RETRO_DEVICE_ID_JOYPAD_R3, "R3 (Mission Stick: Hold Throttle; ST-V: Service)" },
+	};
+	enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
+	const bool left = dpadStick == RETRO_DEVICE_INDEX_ANALOG_LEFT, right = dpadStick == RETRO_DEVICE_INDEX_ANALOG_RIGHT;
+	const char* const sticks[4] = {
+		left ? "D-Pad Left / D-Pad Right; Analog X" : "Analog X",
+		left ? "D-Pad Up / D-Pad Down; Analog Y" : "Analog Y",
+		right ? "D-Pad Left / D-Pad Right; Right Analog X" : "Right Analog X",
+		right ? "D-Pad Up / D-Pad Down; Right Analog Y (Throttle)" : "Right Analog Y (Throttle)",
+	};
+	static struct retro_input_descriptor desc[2 * (BUTTONS + 4) + 1];
+	unsigned n = 0;
+	for (unsigned port = 0; port < 2; port++) {
+		for (unsigned i = 0; i < BUTTONS; i++) {
+			desc[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, buttons[i].name };
+		}
+		for (unsigned i = 0; i < 4; i++) {
+			desc[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, i < 2 ? RETRO_DEVICE_INDEX_ANALOG_LEFT : RETRO_DEVICE_INDEX_ANALOG_RIGHT,
+				                                          i & 1 ? RETRO_DEVICE_ID_ANALOG_Y : RETRO_DEVICE_ID_ANALOG_X, sticks[i] };
+		}
+	}
+	desc[n] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
+	cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, desc);
 }
 
 void controlsEnvironment(retro_environment_t cb)
@@ -72,6 +113,7 @@ void controlsEnvironment(retro_environment_t cb)
 		ports[i] = (struct retro_controller_info) { devices, sizeof(devices) / sizeof(*devices) };
 	}
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, ports);
+	describe(cb);
 }
 
 static enum PeriphType typeOf(unsigned d)
@@ -118,6 +160,12 @@ void controlsApply(void)
 	gunTouch = optionIs(environ_cb, "arq_sat_gun_input", "Touchscreen");
 	crosshair = !optionIs(environ_cb, "arq_sat_crosshair", "Off");
 	analogAtStart = !optionIs(environ_cb, "arq_sat_3dpad_mode", "Digital");
+	v = optionValue(environ_cb, "arq_sat_stick_dpad");
+	const int stick = v && !strcmp(v, "Off") ? -1 : v && !strcmp(v, "Right Stick") ? RETRO_DEVICE_INDEX_ANALOG_RIGHT : RETRO_DEVICE_INDEX_ANALOG_LEFT;
+	if (stick != dpadStick) {
+		dpadStick = stick;
+		describe(environ_cb);
+	}
 	for (unsigned port = 0; port < PLAYERS; port++) {
 		SMPC_SetInput(port, typeOf(device[port]));
 		SMPC_SetCrosshairsColor(port, crosshair ? crosshairColour[port] : ~0u);
@@ -149,6 +197,18 @@ static int trigger(unsigned port, unsigned id)
 		v = button(port, id) ? 32767 : 0;
 	}
 	return v * 2 + (v > 0);
+}
+
+// Stick as D-Pad's stick pushed past halfway, as Up, Down, Left and Right (bits 0 to 3); none when it's
+// off or stick isn't its stick.
+static unsigned stickDpad(unsigned port, int stick)
+{
+	if (stick < 0 || stick != dpadStick) {
+		return 0;
+	}
+	const int x = state_cb(port, RETRO_DEVICE_ANALOG, stick, RETRO_DEVICE_ID_ANALOG_X);
+	const int y = state_cb(port, RETRO_DEVICE_ANALOG, stick, RETRO_DEVICE_ID_ANALOG_Y);
+	return (y < -16384) | (y > 16384) << 1 | (x < -16384) << 2 | (x > 16384) << 3;
 }
 
 static void put16(uint8_t* p, unsigned v)
@@ -271,7 +331,7 @@ static void readPlayer(unsigned port, uint8_t* data)
 			RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_R, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_START,
 			~0u, ~0u, ~0u, RETRO_DEVICE_ID_JOYPAD_L2,
 		};
-		put16(data, buttons(port, ids, 16));
+		put16(data, buttons(port, ids, 16) | stickDpad(port, dpadStick) << 4);
 		break;
 	}
 	case PERIPH_3DPAD: {
@@ -287,7 +347,9 @@ static void readPlayer(unsigned port, uint8_t* data)
 			snprintf(text, sizeof(text), "Player %u: 3D Control Pad %s", port + 1, analog[port] ? "analog" : "digital");
 			say(text);
 		}
-		put16(&data[0], buttons(port, ids, 11) | (analog[port] << 12));
+		// (Stick as D-Pad's left stick only while the pad's digital: in analog mode it's the pad's stick.)
+		const unsigned stick = stickDpad(port, RETRO_DEVICE_INDEX_ANALOG_RIGHT) | (analog[port] ? 0 : stickDpad(port, RETRO_DEVICE_INDEX_ANALOG_LEFT));
+		put16(&data[0], buttons(port, ids, 11) | stick | (analog[port] << 12));
 		put16(&data[2], 32768 + axis(port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X));
 		put16(&data[4], 32768 + axis(port, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y));
 		put16(&data[6], trigger(port, RETRO_DEVICE_ID_JOYPAD_R2));

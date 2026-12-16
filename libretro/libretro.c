@@ -260,6 +260,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_sat_3dpad_mode", "3D Control Pad Mode", NULL,
 		"The mode a 3D Control Pad starts in; Select switches it. Some games only see analog if it's on when they start.",
 		NULL, "input", CHOICES({ "Analog", NULL }, { "Digital", NULL }), "Analog" },
+	{ "arq_sat_stick_dpad", "Stick as D-Pad", NULL,
+		"The stick that presses the D-pad too: on the Control Pad, and on the 3D Control Pad the right stick, or "
+		"the left while it's digital. Off leaves the sticks to the frontend.",
+		NULL, "input", CHOICES({ "Left Stick", NULL }, { "Right Stick", NULL }, { "Off", NULL }), "Left Stick" },
 	{ "arq_sat_deadzone", "Analog Deadzone", NULL, "How far a stick moves before it counts.",
 		NULL, "input", CHOICES({ "0%", NULL }, { "5%", NULL }, { "10%", NULL }, { "15%", NULL }, { "20%", NULL }, { "25%", NULL }, { "30%", NULL }), "15%" },
 	{ "arq_sat_mouse_sensitivity", "Mouse Sensitivity", NULL, NULL,
@@ -340,26 +344,6 @@ void retro_set_environment(retro_environment_t cb)
 	};
 	cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &diskControl);
 	controlsEnvironment(cb);
-	static const struct retro_input_descriptor desc[] = {
-#define PAD(port) \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "D-Pad Left" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "D-Pad Up" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "D-Pad Down" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B, "A" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "B" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R, "C" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y, "X" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X, "Y" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L, "Z" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2, "L" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2, "R" }, \
-		{ port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Start" },
-		PAD(0) PAD(1)
-#undef PAD
-		{ 0, 0, 0, 0, NULL },
-	};
-	cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*) desc);
 	optionsGive(cb, &options);
 }
 
