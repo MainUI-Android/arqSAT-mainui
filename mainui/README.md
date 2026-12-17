@@ -26,5 +26,6 @@ relative url has no MainUI-Android copy), applies `arqulators.patch` to it (`git
 copies `mainui.c` into its `app/` (whose `.c` files the app's CMake builds), builds the APK with
 `package/android/build.sh` as Arqulators' own workflow does and signs it with MainUI-Android's key.
 When the submodule moves to a commit the patch doesn't apply to, the build stops with an error:
-make the patch again on that commit (for a stable release, its `.github/mainui/stable/<tag>.patch`
-can carry its own `arqulators.patch`).
+make the patch again on that commit with `git diff --full-index` (CI's clone has no file contents
+until it needs them, and `--3way` can fetch only the old versions a full blob id names; for a
+stable release, its `.github/mainui/stable/<tag>.patch` can carry its own `arqulators.patch`).

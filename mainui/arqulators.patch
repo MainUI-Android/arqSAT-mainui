@@ -1,5 +1,5 @@
 diff --git a/app/main.c b/app/main.c
-index 83ce95a..0a8d9b6 100644
+index 83ce95a938bf9cab2e7d70bbd821634a745d300d..0a8d9b6f91d0b61fd1de2fcb916a1d6712008936 100644
 --- a/app/main.c
 +++ b/app/main.c
 @@ -13,6 +13,9 @@
@@ -29,7 +29,7 @@ index 83ce95a..0a8d9b6 100644
  		app.fastForward = actionHeld(ACT_FAST_FORWARD) || app.fastForwardOn || coreFastForward;
  		if (benchmark) app.fastForward = false;
 diff --git a/package/android/AndroidManifest.xml.in b/package/android/AndroidManifest.xml.in
-index 0707df5..568b0fb 100644
+index 0707df5461ff1e1418badf5aed624472d51e5b1a..568b0fbeebc80638d93f003f3e7f971738af030a 100644
 --- a/package/android/AndroidManifest.xml.in
 +++ b/package/android/AndroidManifest.xml.in
 @@ -3,7 +3,7 @@
@@ -70,7 +70,7 @@ index 0707df5..568b0fb 100644
      </application>
  </manifest>
 diff --git a/package/android/build.sh b/package/android/build.sh
-index d4db35a..a420cee 100755
+index d4db35afd87476f03f50bd9df01eb7598279c815..a420cee9cd7261c2d951af025dd9b6221800f489 100755
 --- a/package/android/build.sh
 +++ b/package/android/build.sh
 @@ -51,6 +51,7 @@ cmake --build "$out/app-$abi" --target $APP_BUILD_TARGET > "$out/app-$abi.log" 2
