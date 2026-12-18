@@ -1703,6 +1703,8 @@ static int32_t (*const resume_table[0x8])(const uint16_t* cmd_data) = {
 // with, and keeps its own local coordinates and system clip for the estimates.
 
 enum { V1_RING = 2048, V1_WAKE = 4 };
+// A command whose drawing costs more than a frame's VDP1 cycles (NTSC, 28.6 MHz) goes the exact way.
+enum { V1_HUGE = 477000 };
 static uint16_t V1Ring[V1_RING][0x10];
 static atomic_uint_least32_t V1Pub, V1Done;
 static atomic_bool V1Sleeping, V1Quit;
@@ -1714,7 +1716,7 @@ static uint16_t V1Vram[0x40000];
 static uint32_t V1VramAt;  // VramWrites when the copy was brought up to date
 static uint64_t V1RingPages[V1_RING][2];  // the VRAM pages (of 0x800 words) each command reads
 static int32_t V1LocalX, V1LocalY, V1SysClipX, V1SysClipY;
-static int32_t V1DrawCycles;
+static int32_t V1DrawCycles, V1EstCycles;
 
 static void V1Draw(const uint16_t* cmd)
 {
@@ -2112,11 +2114,14 @@ static INLINE void DoDrawing(void)
 				if (UNLIKELY((CommandData[0] & 0xF) >= 0xC)) {
 					DrawingActive = false;
 					goto Breakout;
-				} else if (V1On) {
+				} else if (V1On && (V1EstCycles = V1Estimate(CommandData), V1DrawCycles <= V1_HUGE)) {
 					V1Push(CommandData);
-					VDP1_EAT_CLOCKS(V1Estimate(CommandData));
+					VDP1_EAT_CLOCKS(V1EstCycles);
 					VDP1_EAT_CLOCKS(V1DrawCycles);
 				} else {
+					// (A command dearer than a frame is drawn as Exact draws it, a slice at a time, for
+					// the rest of the list: a new drawing or a swap can cut it short, as on the console.)
+					V1Set(false);
 					MeshCommand++;
 					VDP1_EAT_CLOCKS(command_table[CommandData[0] & 0xF](CommandData));
 					if (!(CommandData[0] & 0x8)) {
