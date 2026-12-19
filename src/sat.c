@@ -61,6 +61,24 @@ static uint16_t fmap_dummy[(1u << SH7095_EXT_MAP_GRAN_BITS) / sizeof(uint16_t)];
 
 int satTraceBus;
 
+// A write to the FRT trigger region: an input-capture pulse to CPU c. The master signalling the slave
+// ends the master's turn, so the slave catches up and takes the signal (and answers it) before the
+// master goes on. Two signals inside one turn merge into one input-capture flag, and the slave's read
+// and clear then drops the second, which on the real machine comes after the clear; and the master
+// would look for the slave's answer before the slave had run. (Only turns use the limit.) Out of line,
+// to keep it out of the bus function's code.
+static __attribute__((noinline, cold)) void FtiPulse(unsigned c)
+{
+	if (UNLIKELY(satTraceBus)) {
+		fprintf(stderr, "FTI %u pc %08x %08x\n", c, CPU[0].PC, CPU[1].PC);
+	}
+	sh2SetFTI(&CPU[c], true);
+	sh2SetFTI(&CPU[c], false);
+	if (c) {
+		sh2Signal();
+	}
+}
+
 // Nothing is added to SH7095_mem_timestamp when dmaHax is set.
 void satBusCs0(uint32_t A, uint32_t* DB, unsigned size, bool IsWrite, bool BurstHax, int32_t* SH2DMAHax)
 {
@@ -169,12 +187,7 @@ void satBusCs0(uint32_t A, uint32_t* DB, unsigned size, bool IsWrite, bool Burst
 			*SH2DMAHax += 8;
 		}
 		if (IsWrite && size != 1) {
-			const unsigned c = ((A >> 23) & 1) ^ 1;
-			if (UNLIKELY(satTraceBus)) {
-				fprintf(stderr, "FTI %u pc %08x %08x\n", c, CPU[0].PC, CPU[1].PC);
-			}
-			sh2SetFTI(&CPU[c], true);
-			sh2SetFTI(&CPU[c], false);
+			FtiPulse(((A >> 23) & 1) ^ 1);
 		}
 		return;
 	}

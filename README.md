@@ -61,8 +61,10 @@ The core's Mode option, Fast by default (it takes effect on the next start; `SAT
   and the BIOS (reads come straight from memory). About a quarter to a third faster than Exact on a
   Raspberry Pi 5.
 - **Turbo:** Fast without the timing the other modes share. With the recompiler, an instruction
-  takes one cycle whatever it would wait on, the work RAM is read and written in line, and an SH-2's
-  turn ends only where a block of code does. The VDP1 takes an estimate of its drawing's time, and
+  takes one cycle whatever it would wait on, the work RAM is read and written in line (but goes
+  through the bus while the CPU's own DMA runs), and an SH-2's turn ends only where a block of code
+  does or where the master signals the slave. The VDP1 takes an estimate of its drawing's time (a
+  command dearer than a frame is drawn the exact way, and one priced low stops after a frame), and
   with the software renderer its drawing runs on a thread of its own (`ARQ_SAT_VDP1THREAD=0` keeps it
   on the emulation's thread, with the same results). It trades accuracy for speed: its results are not checked against the
   other modes, and it is still being built.

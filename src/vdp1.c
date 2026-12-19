@@ -1723,9 +1723,12 @@ static void V1Draw(const uint16_t* cmd)
 	const unsigned t = cmd[0] & 0xF;
 	V1Replay = true;
 	MeshCommand++;
-	command_table[t](cmd);
+	int32_t spent = command_table[t](cmd);
 	if (!(cmd[0] & 0x8)) {
-		while (resume_table[t & 0x7](cmd)) {
+		// (A command the estimate priced low that goes on past a frame's cycles is stopped there: on
+		// the console the next drawing start would cut it short, as Exact's slices are.)
+		int32_t c;
+		while ((c = resume_table[t & 0x7](cmd)) && (spent += c) <= V1_HUGE) {
 		}
 	}
 	V1Replay = false;
