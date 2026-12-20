@@ -56,7 +56,9 @@ The core's Mode option, Fast by default (it takes effect on the next start; `SAT
   slave catches up with the master before each bus access (on a coroutine). The interpreter only.
 - **Balanced:** instruction fetches go through the SH-2s' cache as in Exact, DMA that isn't running
   doesn't tick, the sound CPU and chip catch up every 512 cycles instead of 128, and the slave SH-2
-  runs in turns of 64 cycles behind the master, on its own bus time. About a fifth faster than Exact on a Raspberry Pi 5.
+  runs in turns of 64 cycles behind the master, on its own bus time. Once the slave has written the
+  SCU's DMA registers, a master write to them waits for the slave to catch up to it, so the two
+  CPUs' settings land in the order they were made. About a fifth faster than Exact on a Raspberry Pi 5.
 - **Fast:** Balanced with turns of 256 cycles, and without the SH-2s' data cache for the work RAMs
   and the BIOS (reads come straight from memory). About a quarter to a third faster than Exact on a
   Raspberry Pi 5.

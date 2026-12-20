@@ -18,6 +18,7 @@
 #include "controls.h"
 #include "disc.h"
 #include "game.h"
+#include "files.h"
 #include "libretro.h"
 #include "options.h"
 #include "vdp1_gl.h"
@@ -88,7 +89,7 @@ void retro_get_system_info(struct retro_system_info* info)
 {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqSAT";
-	info->library_version = "1.0";
+	info->library_version = "1.1";
 	info->valid_extensions = "cue|chd|m3u|zip|7z|ccd|iso|mds|ecm";
 	info->need_fullpath = true;
 	info->block_extract = true;
@@ -1056,16 +1057,11 @@ static void contextDestroy(void)
 	vulkan = NULL;
 }
 
+// The app's cache folder for compiled programs, or system/arqSAT/cache under other frontends.
 static void cacheFolder(void)
 {
-	const char* system = NULL;
-	cacheDir[0] = 0;
-	if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system) && system) {
-		snprintf(cacheDir, sizeof(cacheDir), "%s/arqSAT", system);
-		mkdir(cacheDir, 0755);
-		snprintf(cacheDir, sizeof(cacheDir), "%s/arqSAT/cache", system);
-		mkdir(cacheDir, 0755);
-	}
+	const char* const folder = arqCacheDirectory(environ_cb, "arqSAT");
+	snprintf(cacheDir, sizeof(cacheDir), "%s", folder ? folder : "");
 }
 
 // A context like the frontend's: GLES 3.0, or a 3.3 core profile (both run gfx's GLSL).

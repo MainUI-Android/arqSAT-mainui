@@ -2661,6 +2661,7 @@ void VDP1_StateAction(struct StateMem* sm, bool load)
 	STATE_VAR(sm, load, InstantDrawSanityLimit);
 	STATE_VAR(sm, load, PrimData);
 	STATE_VAR(sm, load, LineInnerData);
+	LineData.tffn = NULL;  // A host address: kept out of the state, which stays the same on every run.
 	STATE_VAR(sm, load, LineData);
 	LineData.tffn = tffn;
 	if (load) {

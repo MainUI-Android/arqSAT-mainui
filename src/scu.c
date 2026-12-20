@@ -2004,6 +2004,9 @@ void SCU_StateAction(struct StateMem* sm, bool load)
 	STATE_VAR(sm, load, watable);
 	struct DMALevelS levels[3];
 	memcpy(levels, DMALevel, sizeof(levels));
+	for (unsigned i = 0; i < 3; i++) {
+		levels[i].WATable = NULL;  // Saved above as an offset; a host address would differ run to run.
+	}
 	STATE_VAR(sm, load, levels);
 	STATE_VAR(sm, load, DSP);
 	STATE_VAR(sm, load, SCU_DMA_TimeCounter);
