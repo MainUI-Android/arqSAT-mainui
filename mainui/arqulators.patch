@@ -1,18 +1,18 @@
 diff --git a/app/main.c b/app/main.c
-index 83ce95a938bf9cab2e7d70bbd821634a745d300d..0a8d9b6f91d0b61fd1de2fcb916a1d6712008936 100644
+index 37cad402136d95ce0c6d3f21c885f06dfec4c71b..10009e8acb427511c0d774e35820346963b12c61 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -13,6 +13,9 @@
- #include "app-hooks.h"
- #include "migrate.h"
- #include "patch.h"
+@@ -8,6 +8,9 @@
+ // from the menu.
+ 
+ #include "frontend.h"
 +// MainUI-Android's build: the MainUI State API (mainui.c, which its CI adds).
 +void mainuiPass(void);
 +void mainuiGameStarted(void);
  
- #include <dirent.h>
- #include <math.h>
-@@ -1540,6 +1543,7 @@ static bool gameStarted(const char* path, const char* name, void* data, size_t s
+ #include "draw.h"
+ #include "app-hooks.h"
+@@ -1545,6 +1548,7 @@ static bool gameStarted(const char* path, const char* name, void* data, size_t s
  	app.loaded = true;
  	app.states = retro_serialize_size() > 0;
  	app.paused = false;
@@ -20,7 +20,7 @@ index 83ce95a938bf9cab2e7d70bbd821634a745d300d..0a8d9b6f91d0b61fd1de2fcb916a1d67
  	netGameStarted();
  	eachSave(readSave);
  	cheatListLoad();
-@@ -2602,6 +2606,7 @@ int main(int argc, char** argv) {
+@@ -2636,6 +2640,7 @@ int main(int argc, char** argv) {
  		while (SDL_PollEvent(&event)) {
  			handleEvent(&event);
  		}
