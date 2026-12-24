@@ -2585,6 +2585,15 @@ void VDP1_Write8_DB(uint32_t A, uint16_t DB)
 	WriteReg((A - 0x100000) >> 1, DB);
 }
 
+void VDP1_WriteVRAM(uint32_t A, const uint16_t* words, unsigned n)
+{
+	A &= 0x7FFFE;
+	for (unsigned i = 0; i < n; i++, A += 2) {
+		VRAM[A >> 1] = words[i];
+		VramWritten[A >> 12] = ++VramWrites;
+	}
+}
+
 void VDP1_Write16_DB(uint32_t A, uint16_t DB)
 {
 	A &= 0x1FFFFE;

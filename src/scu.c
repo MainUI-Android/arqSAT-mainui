@@ -1147,6 +1147,86 @@ static INLINE void DMA_Write(struct DMALevelS* d, unsigned WriteBus, unsigned si
 	d->CurByteCount -= size;
 }
 
+// A run of the DMA in halfwords from the high work RAM to one bank of VDP2's VRAM or to VDP1's, both going
+// up: what DMA_Loop() would do for each, DMA_Read() and DMA_Write() with the same times, the words written
+// together at the end (nothing looks at the VRAM before then). Leaves the step that would move on in
+// WATable, and the last, to DMA_Loop().
+enum { DMA_RUN = 256 };
+
+static INLINE void DMA_Run(struct DMALevelS* d)
+{
+	const uint32_t A0 = d->CurWriteAddr;
+	const uint32_t compare = (uint32_t) (int8_t) d->WATable->compare;
+	uint32_t count = d->CurByteCount;
+	uint32_t n;
+	int32_t cost = 1;  // (BBusRW_DB's for the write)
+	bool vdp2;
+	if (d->WATable->write_addr_delta != 2 || !d->ReadAdd || d->ReadBus != BUS_C || (A0 & 1) || d->CurReadSub - 2 > 2 || count <= compare || count - compare <= 2) {
+		return;
+	}
+	n = (count - compare - 1) >> 1;  // (after each of these the count is still over compare)
+	if (A0 - 0x05E00000 < 0x100000) {
+		n = MIN(n, (0x20000 - (A0 & 0x1FFFF)) >> 1);
+		cost += VDP2_WritePenalty(A0);
+		vdp2 = true;
+	} else if (A0 - 0x05C00000 < 0x80000) {
+		n = MIN(n, (0x80000 - (A0 & 0x7FFFF)) >> 1);
+		vdp2 = false;
+	} else {
+		return;
+	}
+	n = MIN(n, DMA_RUN);
+	if (n < 4) {
+		return;
+	}
+	uint16_t words[DMA_RUN];
+	uint32_t base = d->CurReadBase, sub = d->CurReadSub, A = A0, k = 0;
+	uint64_t buffer = d->Buffer;
+	int32_t time = SCU_DMA_TimeCounter, overhead = SCU_DMA_ReadOverhead;
+	unsigned slowdown = SCU_DMA_SDRAM_Slowdown_Counter;
+	const int32_t until = SCU_DMA_RunUntil;
+	while (k < n && time < until) {
+		int shift = ((0x3 ^ (sub & 0x3)) - (0x3 ^ (A & 0x2))) * 8;
+		sub += 2;
+		if (sub > 4) {
+			if (sub - 2 < 4) {
+				shift += 32;
+			}
+			sub -= 4;
+			base += 4;
+			time -= overhead;
+			overhead = 0;
+			if (++slowdown >= 31) {
+				slowdown = 0;
+				overhead = -6;
+			}
+			buffer = buffer << 32 | ne16_rbo_be32(WorkRAMH, base & 0xFFFFC);
+		}
+		const uint32_t DB = shift > 0 ? buffer >> shift : buffer << -shift;
+		words[k++] = DB >> (((A & 0x2) ^ 0x2) * 8);
+		time += cost;
+		overhead = MIN(0, overhead + cost);
+		A += 2;
+	}
+	if (!k) {
+		return;
+	}
+	d->CurReadBase = base;
+	d->CurReadSub = sub;
+	d->Buffer = buffer;
+	d->CurWriteAddr = A;
+	d->CurByteCount = count - 2 * k;
+	SCU_DMA_TimeCounter = time;
+	SCU_DMA_ReadOverhead = overhead;
+	SCU_DMA_SDRAM_Slowdown_Counter = slowdown;
+	if (vdp2) {
+		VDP2_WriteVRAM(A0, words, k);
+	} else {
+		SCU_DMA_VDP1WriteIgnoreKludge = 0;
+		VDP1_WriteVRAM(A0, words, k);
+	}
+}
+
 static NO_INLINE bool DMA_Loop(struct DMALevelS* d)
 {
 	const unsigned WriteBus = d->WriteBus;
@@ -1156,6 +1236,12 @@ static NO_INLINE bool DMA_Loop(struct DMALevelS* d)
 			DMA_Write(d, WriteBus, 1, DMA_Read(d, 1));
 			break;
 		case 0x2:
+			if (WriteBus == BUS_B) {
+				DMA_Run(d);
+				if (SCU_DMA_TimeCounter >= SCU_DMA_RunUntil) {
+					continue;
+				}
+			}
 			DMA_Write(d, WriteBus, 2, DMA_Read(d, 2));
 			break;
 		case 0x4:

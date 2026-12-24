@@ -3357,6 +3357,7 @@ static void HelperForFrame(void)
 enum {
 	COMMAND_WRITE8 = 0,  // (the writes first: WWQ)
 	COMMAND_WRITE16,
+	COMMAND_WRITE_VRAM,  // (Arg16 halfwords, in the entries after it)
 	COMMAND_DRAW_LINE,
 	COMMAND_SET_LEM,
 	COMMAND_SET_BUSYWAIT,
@@ -3372,6 +3373,7 @@ struct WQ_Entry {
 };
 
 #define WQ_SIZE 0x80000
+enum { WQ_WORDS = sizeof(struct WQ_Entry) / sizeof(uint16_t) };
 static struct WQ_Entry WQ[WQ_SIZE];
 // The emulation's: entries written, and the thread's count as it last looked. The thread's: entries
 // run (WQ_ReadPos), told to the emulation in WQ_Head. Written entries reach the thread (WQ_Tail) with
@@ -3428,7 +3430,7 @@ static INLINE void WWQ(uint16_t command, uint32_t arg32, uint16_t arg16)
 	wqe->Arg16 = arg16;
 	wqe->Arg32 = arg32;
 	WQ_WritePos++;
-	if (command > COMMAND_WRITE16) {
+	if (command > COMMAND_WRITE_VRAM) {
 		atomic_store_explicit(&WQ_Tail, WQ_WritePos, memory_order_release);
 	}
 }
@@ -3481,6 +3483,16 @@ static void RunCommand(const struct WQ_Entry* wqe)
 		case COMMAND_WRITE16:
 			MemW(wqe->Arg32, wqe->Arg16, 2);
 			break;
+		case COMMAND_WRITE_VRAM: {
+			uint16_t* to = &VRAM[(wqe->Arg32 & 0x7FFFF) >> 1];
+			for (unsigned left = wqe->Arg16; left;) {
+				const unsigned n = MIN(left, WQ_WORDS);
+				memcpy(to, &WQ[++WQ_ReadPos & (WQ_SIZE - 1)], n * sizeof(uint16_t));
+				to += n;
+				left -= n;
+			}
+			break;
+		}
 		case COMMAND_DRAW_LINE:
 			DrawLine((uint16_t) wqe->Arg32, wqe->Arg32 >> 16, wqe->Arg16);
 			atomic_fetch_sub_explicit(&DrawCounter, 1, memory_order_release);
@@ -3778,6 +3790,26 @@ void VDP2REND_SetLayerEnableMask(uint64_t mask)
 void VDP2REND_Write8_DB(uint32_t A, uint16_t DB)
 {
 	WWQ(COMMAND_WRITE8, A, DB);
+}
+
+void VDP2REND_WriteVRAM(uint32_t A, const uint16_t* words, unsigned n)
+{
+	if (!Threaded) {
+		JobsDone();
+		memcpy(&VRAM[(A & 0x7FFFF) >> 1], words, n * sizeof(uint16_t));
+		return;
+	}
+	const uint32_t entries = 1 + (n + WQ_WORDS - 1) / WQ_WORDS;
+	if (UNLIKELY(WQ_WritePos - WQ_HeadSeen > WQ_SIZE - entries)) {
+		atomic_store_explicit(&WQ_Tail, WQ_WritePos, memory_order_release);
+		while (WQ_HeadSeen = atomic_load_explicit(&WQ_Head, memory_order_acquire), WQ_WritePos - WQ_HeadSeen > WQ_SIZE - entries) {
+			SleepMS(1);
+		}
+	}
+	WQ[WQ_WritePos++ & (WQ_SIZE - 1)] = (struct WQ_Entry) { COMMAND_WRITE_VRAM, n, A };
+	for (unsigned i = 0; i < n; i += WQ_WORDS) {
+		memcpy(&WQ[WQ_WritePos++ & (WQ_SIZE - 1)], &words[i], MIN(n - i, WQ_WORDS) * sizeof(uint16_t));
+	}
 }
 
 void VDP2REND_Write16_DB(uint32_t A, uint16_t DB)

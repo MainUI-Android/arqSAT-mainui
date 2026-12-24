@@ -621,6 +621,17 @@ uint32_t VDP2_Write8_DB(uint32_t A, uint16_t DB)
 	return RW(A, &DB, 1, true);
 }
 
+uint32_t VDP2_WritePenalty(uint32_t A)
+{
+	return VRAMPenalty[(A & 0x7FFFF) >> 17];
+}
+
+void VDP2_WriteVRAM(uint32_t A, const uint16_t* words, unsigned n)
+{
+	VDP2REND_WriteVRAM(A, words, n);
+	memcpy(&VRAM[(A & 0x7FFFF) >> 1], words, n * sizeof(uint16_t));
+}
+
 uint32_t VDP2_Write16_DB(uint32_t A, uint16_t DB)
 {
 	VDP2REND_Write16_DB(A, DB);

@@ -60,8 +60,10 @@ The core's Mode option, Fast by default (it takes effect on the next start; `SAT
   SCU's DMA registers, a master write to them waits for the slave to catch up to it, so the two
   CPUs' settings land in the order they were made. About a fifth faster than Exact on a Raspberry Pi 5.
 - **Fast:** Balanced with turns of 256 cycles, and without the SH-2s' data cache for the work RAMs
-  and the BIOS (reads come straight from memory). About a quarter to a third faster than Exact on a
-  Raspberry Pi 5.
+  and the BIOS (reads come straight from memory). A slave SH-2 that takes one interrupt over and over,
+  with a handler that only returns, is moved on to the master's time at once: such games run about a
+  fifth to a third faster, with a picture now and then a frame early or late. About a quarter to a third
+  faster than Exact on a Raspberry Pi 5.
 - **Turbo:** Fast without the timing the other modes share. With the recompiler, an instruction
   takes one cycle whatever it would wait on, the work RAM is read and written in line (but goes
   through the bus while the CPU's own DMA runs), and an SH-2's turn ends only where a block of code

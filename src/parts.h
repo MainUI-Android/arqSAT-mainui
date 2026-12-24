@@ -117,6 +117,7 @@ void VDP1_Write_CheckDrawSlowdown(uint32_t A, sscpu_timestamp_t time_thing);
 void VDP1_Read_CheckDrawSlowdown(uint32_t A, sscpu_timestamp_t time_thing);
 void VDP1_Write8_DB(uint32_t A, uint16_t DB);
 void VDP1_Write16_DB(uint32_t A, uint16_t DB);
+void VDP1_WriteVRAM(uint32_t A, const uint16_t* words, unsigned n);  // (all of them in the VRAM)
 uint16_t VDP1_Read16_DB(uint32_t A);
 void VDP1_SetHBVB(sscpu_timestamp_t event_timestamp, bool new_hb_status, bool new_vb_status);
 bool VDP1_GetLine(int line, uint16_t* buf, unsigned w, uint32_t rot_x, uint32_t rot_y, uint32_t rot_xinc, uint32_t rot_yinc);
@@ -132,6 +133,8 @@ void VDP1_SetWireframe(bool on);
 // VDP2
 uint32_t VDP2_Write8_DB(uint32_t A, uint16_t DB);
 uint32_t VDP2_Write16_DB(uint32_t A, uint16_t DB);
+uint32_t VDP2_WritePenalty(uint32_t A);  // what a write of the VRAM at A returns
+void VDP2_WriteVRAM(uint32_t A, const uint16_t* words, unsigned n);  // (all of them in one 128 KiB bank of the VRAM)
 uint16_t VDP2_Read16_DB(uint32_t A);
 void VDP2_Init(bool IsPAL);
 void VDP2_Reset(bool powering_up);

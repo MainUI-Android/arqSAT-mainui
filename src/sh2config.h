@@ -20,6 +20,8 @@
 
 #define SH2_MODE satMode
 #define SH2_TURN() satTurn()
+// Fast skips the slave's interrupt storms too, as Turbo does: in some games it spends most of its time in one.
+#define SH2_STORMS (satMode <= SAT_MODE_FAST)
 #define SH2_NO_DMA_PENALTY (ss_horrible_hacks & HORRIBLEHACK_NOSH2DMAPENALTY)
 // The RAM the recompiler reads and writes in line: the high work RAM, 1 MiB (2^20) at 0x06000000,
 // mirrored over area 3.

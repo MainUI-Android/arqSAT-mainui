@@ -114,6 +114,7 @@ struct VDP2Rend_LIB* VDP2REND_GetLIB(unsigned line);
 void VDP2REND_DrawLine(int vdp2_line, uint32_t crt_line, bool field);
 void VDP2REND_Write8_DB(uint32_t A, uint16_t DB);
 void VDP2REND_Write16_DB(uint32_t A, uint16_t DB);
+void VDP2REND_WriteVRAM(uint32_t A, const uint16_t* words, unsigned n);  // (at most 256, all in one bank of the VRAM)
 // After a state load: the renderer's copies from the timing side's registers, CRAM and VRAM.
 void VDP2REND_LoadState(const uint16_t* rr, const uint16_t* cr, const uint16_t* vr);
 
