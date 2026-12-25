@@ -467,9 +467,15 @@ void controlsRead(void)
 		return;
 	}
 	const unsigned players = (tap[0] ? 6 : 1) + (tap[1] ? 6 : 1);
+	const bool skip = satDiscAwaited();  // (Fast Boot with a BIOS file: X held until then.)
 	for (unsigned port = 0; port < players; port++) {
 		uint8_t data[PERIPH_DATA];
 		readPlayer(port, data);
+		if (skip && typeOf(device[port]) == PERIPH_PAD) {
+			data[0] |= 1 << 2;  // X
+		} else if (skip && typeOf(device[port]) == PERIPH_3DPAD) {
+			data[1] |= 1 << 2;  // X
+		}
 		SMPC_SetInputData(port, data);
 	}
 }

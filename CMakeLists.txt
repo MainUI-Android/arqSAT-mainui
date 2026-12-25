@@ -36,6 +36,7 @@ add_library(arq_sat STATIC
 	src/cdbl_sh1.c
 	src/cdbl_sh7034.c
 	src/cheat.c
+	src/cores.c
 	src/game.c
 	src/m68k.c
 	src/sat.c

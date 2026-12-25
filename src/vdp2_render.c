@@ -18,15 +18,17 @@
 #include "vdp2_render.h"
 
 #include <pthread.h>
+#include <sched.h>
 #include <semaphore.h>
 #include <stdatomic.h>
 #include <stdlib.h>
-#include <unistd.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
 #include <stdio.h>
 #include <time.h>
+
+#include "cores.h"
 
 static bool PAL;
 static bool CorrectAspect;
@@ -2069,7 +2071,7 @@ static void* RowThreadEntry(void* arg)
 static void RowsRun(const int rows)
 {
 	if (!RowThreadCount) {
-		long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+		const int cpus = usableCores();
 		const int want = cpus >= 4 ? ROW_THREADS_MOST : cpus == 3 ? 1 : 0;
 		for (int i = 0; i < want; i++) {
 			if (pthread_create(&RowThreads[RowThreadCount], NULL, RowThreadEntry, NULL) == 0) {
@@ -2086,7 +2088,11 @@ static void RowsRun(const int rows)
 	atomic_store_explicit(&RowCount, rows, memory_order_release);
 	atomic_fetch_add_explicit(&RowSeq, 1, memory_order_release);
 	RowsTake();
+	unsigned spins = 0;
 	while (atomic_load_explicit(&RowLeft, memory_order_acquire) > 0) {
+		if (++spins > 4000) {
+			sched_yield();
+		}
 	}
 }
 
@@ -3307,7 +3313,11 @@ static void JobsDone(void)
 			JobRun(j, &LineBuf[0]);
 			continue;
 		}
+		unsigned spins = 0;
 		while (atomic_load_explicit(&JobState[j], memory_order_acquire) != JOB_EMPTY) {
+			if (++spins > 4000) {
+				sched_yield();
+			}
 		}
 	}
 }
@@ -3385,6 +3395,9 @@ static _Alignas(64) atomic_uint_least32_t WQ_Tail;
 static _Alignas(64) atomic_uint_least32_t WQ_Head;
 _Static_assert(!(WQ_SIZE & (WQ_SIZE - 1)), "WQ_SIZE a power of two");
 static bool DoBusyWait;
+// Off with only one or two cores to run on: the drawing thread and the emulation sleep while they wait
+// for each other, where they'd otherwise spin on a core that another of the threads needs.
+static bool MaySpin = true;
 static sem_t WakeupSem;
 static bool DoWakeupIfNecessary;
 static bool RThreadStarted;
@@ -3401,6 +3414,8 @@ static struct SatFrame* EmuFrame;
 static uint32_t FramesEnded;
 static unsigned LibHalf;
 static atomic_uint_least32_t FramesDrawn;
+static atomic_bool FrameWaited;  // the emulation sleeps until a frame is drawn (FrameSem)
+static sem_t FrameSem;
 
 static void SleepMS(unsigned ms)
 {
@@ -3448,7 +3463,7 @@ static void* RThreadEntry(void* data)
 				return NULL;
 			}
 			// (A while before it sleeps: the next line is usually close.)
-			if (!Threaded || (!DoBusyWait && ++spins > 100)) {
+			if (!Threaded || (!DoBusyWait && ++spins > (MaySpin ? 100 : 1))) {
 				struct timespec t;
 				clock_gettime(CLOCK_REALTIME, &t);
 				t.tv_nsec += 1000000;
@@ -3504,7 +3519,7 @@ static void RunCommand(const struct WQ_Entry* wqe)
 			UserLayerEnableMask = wqe->Arg32;
 			break;
 		case COMMAND_SET_BUSYWAIT:
-			DoBusyWait = wqe->Arg32;
+			DoBusyWait = wqe->Arg32 && MaySpin;
 			break;
 		case COMMAND_FRAME:
 			frame = (wqe->Arg32 & 2) ? FrontFrame : &LateFrame[wqe->Arg32 & 1];
@@ -3514,7 +3529,10 @@ static void RunCommand(const struct WQ_Entry* wqe)
 			break;
 		case COMMAND_END_FRAME:
 			EndLines(wqe->Arg32);
-			atomic_fetch_add_explicit(&FramesDrawn, 1, memory_order_release);
+			atomic_fetch_add(&FramesDrawn, 1);
+			if (atomic_load(&FrameWaited) && atomic_exchange(&FrameWaited, false)) {
+				sem_post(&FrameSem);
+			}
 			break;
 		}
 }
@@ -3563,9 +3581,12 @@ void VDP2REND_Init(bool IsPAL)
 	LineVisFirst = 0;
 	LineVisLast = PAL ? 287 : 239;
 	atomic_store_explicit(&DrawCounter, 0, memory_order_release);
-	HelperWanted = sysconf(_SC_NPROCESSORS_ONLN) >= 4;
+	const int cores = usableCores();
+	HelperWanted = cores >= 4;
+	MaySpin = cores >= 3;
 	if (!RThreadStarted) {
 		sem_init(&WakeupSem, 0, 0);
+		sem_init(&FrameSem, 0, 0);
 		RThreadStarted = pthread_create(&RThread, NULL, RThreadEntry, NULL) == 0;
 		Threaded = Threaded && RThreadStarted;
 	}
@@ -3581,6 +3602,7 @@ void VDP2REND_Close(void)
 		pthread_join(RThread, NULL);
 		atomic_store_explicit(&RThreadQuit, false, memory_order_relaxed);
 		sem_destroy(&WakeupSem);
+		sem_destroy(&FrameSem);
 		RThreadStarted = false;
 	}
 	if (HelperStarted > 0) {
@@ -3734,10 +3756,18 @@ void VDP2REND_EndFrame(void)
 	WWQ(COMMAND_SET_BUSYWAIT, false, 0);
 	FramesEnded++;
 	const uint32_t need = FramesEnded - DelayThis;
+	if (Threaded && !MaySpin) {
+		sem_post(&WakeupSem);
+	}
 	while (UNLIKELY((int32_t) (atomic_load_explicit(&FramesDrawn, memory_order_acquire) - need) < 0)) {
-		if (Threaded) {
-			JobTake(&LineBuf[2]);
+		if (!Threaded || JobTake(&LineBuf[2]) || MaySpin) {
+			continue;
 		}
+		atomic_store(&FrameWaited, true);
+		if ((int32_t) (atomic_load(&FramesDrawn) - need) < 0) {
+			sem_wait(&FrameSem);
+		}
+		atomic_store(&FrameWaited, false);
 	}
 	if (DelayThis && DelayLast) {
 		ShowLate(&LateFrame[FramesEnded & 1], FrontFrame);
@@ -3762,10 +3792,10 @@ void VDP2REND_DrawLine(const int vdp2_line, const uint32_t crt_line, const bool 
 		const int32_t wdcq = atomic_fetch_add_explicit(&DrawCounter, 1, memory_order_release);
 		WWQ(COMMAND_DRAW_LINE, ((uint32_t) (uint16_t) vdp2_line << 16) | out_line, field);
 		// Near the end of the frame the thread spins instead of sleeping (Mednafen).
-		if (crt_line == bwthresh) {
+		if (crt_line == bwthresh && MaySpin) {
 			WWQ(COMMAND_SET_BUSYWAIT, true, 0);
 			sem_post(&WakeupSem);
-		} else if (crt_line < bwthresh) {
+		} else if (crt_line < bwthresh || !MaySpin) {
 			if (wdcq == 0) {
 				DoWakeupIfNecessary = true;
 			} else if ((wdcq + 1) >= 8 && DoWakeupIfNecessary) {

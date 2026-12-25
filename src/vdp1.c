@@ -23,8 +23,8 @@
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdlib.h>
-#include <unistd.h>
 
+#include "cores.h"
 #include "parts.h"
 #include "vdp1_gl.h"
 #include "sh2.h"
@@ -1791,22 +1791,28 @@ static void V1PagesAdd(uint64_t m[2], uint32_t word, uint32_t words)
 	}
 }
 
-// What a command reads of the VRAM as it draws: word 0 (modes 6 and 7), the Gouraud table, and a
-// sprite's texture and lookup table.
+// What a command reads of the VRAM as it draws: the Gouraud table, a sprite's texture (word 0 in modes
+// 6 and 7) and lookup table, and for the others the last word (SPDOpaque()). Not page 0 for all of them:
+// the command table is most often there, and written while the last one's still drawn.
 static void V1Pages(const uint16_t* cmd, uint64_t m[2])
 {
 	const unsigned t = cmd[0] & 0xF;
 	const uint16_t mode = cmd[0x2];
-	m[0] = 1;
-	m[1] = 0;
+	m[0] = m[1] = 0;
 	if (t >= 0x8) {
 		return;
 	}
 	if (mode & 0x4) {
 		V1PagesAdd(m, cmd[0xE] << 2, 4);
 	}
-	if (t < 0x4) {
+	if (t >= 0x4) {
+		m[1] |= (uint64_t) 1 << 63;
+	} else {
 		const unsigned cm = (mode >> 3) & 0x7;
+		if (cm >= 6) {
+			m[0] |= 1;
+			return;
+		}
 		const uint32_t w = ((cmd[0x5] >> 8) & 0x3F) << 3, h = cmd[0x5] & 0xFF;
 		const uint32_t base = (cmd[0x4] << 2) & (cm == 5 ? ~0x7u : ~0u);
 		V1PagesAdd(m, base, MAX(h, 1u) * MAX(w >> spr_w_shift_tab[cm], 1u));
@@ -1958,7 +1964,7 @@ void VDP1_Init(void)
 	SS_SetPhysMemMap(0x05C00000, 0x05C7FFFF, VRAM, sizeof(VRAM), true);
 	// (ARQ_SAT_VDP1THREAD=0 keeps the drawing on the emulation's thread, with the same results.)
 	V1Allowed = satMode == SAT_MODE_TURBO;
-	V1Threaded = sysconf(_SC_NPROCESSORS_ONLN) >= 3 && !(getenv("ARQ_SAT_VDP1THREAD") && !atoi(getenv("ARQ_SAT_VDP1THREAD")));
+	V1Threaded = usableCores() >= 3 && !(getenv("ARQ_SAT_VDP1THREAD") && !atoi(getenv("ARQ_SAT_VDP1THREAD")));
 	vb_status = false;
 	hb_status = false;
 	lastts = 0;

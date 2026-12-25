@@ -22,8 +22,8 @@
 #include <stdlib.h>
 #include <stdatomic.h>
 #include <time.h>
-#include <unistd.h>
 
+#include "cores.h"
 #include "m68k.h"
 #include "parts.h"
 #include "stv.h"
@@ -208,12 +208,15 @@ static void RecalcSoundInt(void)
 // The sound thread (below): whether this is it, and its word that the main CPU's interrupt is enabled.
 static _Thread_local bool SndIsWorker;
 static atomic_bool SndWantInline;
+// Turbo with the main CPU's interrupt enabled (SndLate): each step notes the interrupt line as it is at its
+// end, and the main CPU sees it SND_LAG steps later, so the results are the same whichever thread ran it.
+static bool SndLate, SndInStep;
 
 static void RecalcMainInt(void)
 {
-	if (SndIsWorker) {
-		// (The sound thread runs only while the main CPU's interrupt is off, so the line is low; the
-		// sound CPU turning it on is taken up at the frame's end.)
+	if (SndIsWorker || SndInStep) {
+		// (With the main CPU's interrupt off as the frame started, the line is low; the sound CPU turning
+		// it on is taken up at the frame's end. With it on, see SndLate.)
 		if (SCSP.MCIEB) {
 			atomic_store_explicit(&SndWantInline, true, memory_order_relaxed);
 		}
@@ -1855,9 +1858,10 @@ static void RunSoundTo(const int64_t until)
 // chip; their writes of its RAM are handed to it in turn too), the
 // SMPC's resets, the CD block's audio buffer, the frame's end). The results are what running them
 // here gives, as long as the main CPU's interrupt from the chip is off; with it on (looked at as a
-// frame starts, and when the SH-2s write its enable) they run here.
+// frame starts, and when the SH-2s write its enable) they run here in Fast, while in Turbo the thread goes
+// on and the main CPU sees the interrupt a little late (SndLate).
 
-enum { SND_RING = 4096, SND_WAKE = 32 };
+enum { SND_RING = 4096, SND_WAKE = 32, SND_LINES = 64, SND_LAG = 48, SND_SPINS = 4000 };
 static struct {
 	int64_t until;  // run until (size 0), or
 	uint32_t a;     // write v (size bytes) at a
@@ -1871,6 +1875,19 @@ static pthread_mutex_t SndLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t SndCond = PTHREAD_COND_INITIALIZER;
 static bool SndAllowed, SndStarted, SndAsync;
 static unsigned SndWaits;  // times this frame the emulation had to wait for it
+static uint32_t SndStep, SndSeen;    // steps handed out; steps whose line the main CPU has seen
+static bool SndLines[SND_LINES];     // the line at a step's end, by step
+static uint32_t SndAt[SND_LINES];    // its place in the ring, one past it
+static int SndSpin;                  // how long the thread looks for more before it sleeps
+
+static INLINE void spinPause(void)
+{
+#if defined(__aarch64__)
+	__asm__ volatile("isb");
+#elif defined(__x86_64__) || defined(__i386__)
+	__builtin_ia32_pause();
+#endif
+}
 
 static void* SndEntry(void* arg)
 {
@@ -1878,6 +1895,11 @@ static void* SndEntry(void* arg)
 	SndIsWorker = true;
 	for (;;) {
 		const uint32_t done = atomic_load_explicit(&SndDone, memory_order_relaxed);
+		int spin = SndSpin;
+		while (done == atomic_load_explicit(&SndPub, memory_order_acquire) && spin > 0) {
+			spin--;
+			spinPause();
+		}
 		if (done == atomic_load_explicit(&SndPub, memory_order_acquire)) {
 			pthread_mutex_lock(&SndLock);
 			atomic_store_explicit(&SndSleeping, true, memory_order_seq_cst);
@@ -1897,6 +1919,7 @@ static void* SndEntry(void* arg)
 			SCSP_RW(SndRing[i].a, &v, SndRing[i].size, true);
 		} else {
 			RunSoundTo(SndRing[i].until);
+			SndLines[SndRing[i].a] = SCSP.MCIPD & SCSP.MCIEB;
 		}
 		atomic_store_explicit(&SndDone, done + 1, memory_order_release);
 	}
@@ -1966,17 +1989,39 @@ static void SndPost(const int64_t until, const uint32_t a, const uint16_t v, con
 // rest of the frame runs here (the game is talking to the sound side a lot).
 static void SndBefore(void)
 {
-	if (SndWait() && ++SndWaits > 8) {
+	if (SndWait() && ++SndWaits > 8 && !SndLate) {
 		SndAsync = false;
+	}
+	if (SndLate) {
+		// (The access sees the chip as it is now, so its line too.)
+		SndSeen = SndStep;
+		RecalcMainInt();
+	}
+}
+
+// After a write by the main CPU: whether its interrupt is enabled now.
+static void SndAfter(void)
+{
+	if (SCSP.MCIEB && !SndLate) {
+		if (satMode == SAT_MODE_TURBO) {
+			SndLate = true;
+			SndSeen = SndStep;
+		} else {
+			SndAsync = false;
+		}
 	}
 }
 
 void SOUND_Init(void)
 {
 	SndWait();
-	SndAsync = false;
-	// (ARQ_SAT_SOUNDTHREAD=0 keeps the sound side on the emulation's thread.)
-	SndAllowed = satMode <= SAT_MODE_FAST && sysconf(_SC_NPROCESSORS_ONLN) >= 3 && !(getenv("ARQ_SAT_SOUNDTHREAD") && !atoi(getenv("ARQ_SAT_SOUNDTHREAD")));
+	SndAsync = SndLate = false;
+	// (Turbo's steps are waited for one by one, and waking the thread for each would cost more; but with few
+	// cores the others need this one.)
+	SndSpin = satMode == SAT_MODE_TURBO && usableCores() >= 4 ? SND_SPINS : 0;
+	// (Not in Turbo with two cores: the drawing has more use for the second. ARQ_SAT_SOUNDTHREAD=0 keeps
+	// the sound side on the emulation's thread.)
+	SndAllowed = satMode <= SAT_MODE_FAST && usableCores() >= (satMode == SAT_MODE_FAST ? 2 : 3) && !(getenv("ARQ_SAT_SOUNDTHREAD") && !atoi(getenv("ARQ_SAT_SOUNDTHREAD")));
 	memset(IBuffer, 0, sizeof(IBuffer));
 	IBufferCount = 0;
 	run_until_time = 0;
@@ -2052,9 +2097,7 @@ void SOUND_Write8(uint32_t A, uint8_t V)
 	}
 	SndBefore();
 	SCSP_RW(A, &v, 1, true);
-	if (SCSP.MCIEB) {
-		SndAsync = false;
-	}
+	SndAfter();
 }
 
 void SOUND_Write16(uint32_t A, uint16_t V)
@@ -2066,9 +2109,7 @@ void SOUND_Write16(uint32_t A, uint16_t V)
 	}
 	SndBefore();
 	SCSP_RW(A, &v, 2, true);
-	if (SCSP.MCIEB) {
-		SndAsync = false;
-	}
+	SndAfter();
 }
 
 // The ratio between the SH-2 clock and the 68K's (the sound clock / 2).
@@ -2081,11 +2122,29 @@ sscpu_timestamp_t SOUND_Update(sscpu_timestamp_t timestamp)
 {
 	run_until_time += ((uint64_t) (timestamp - lastts) * clock_ratio);
 	lastts = timestamp;
+	const unsigned line = SndStep++ % SND_LINES;
 	if (!SndAsync) {
 		SndWait();
+		SndInStep = satMode == SAT_MODE_TURBO;
 		RunSoundTo(run_until_time);
+		SndInStep = false;
+		SndLines[line] = SCSP.MCIPD & SCSP.MCIEB;
+		SndAt[line] = atomic_load_explicit(&SndPub, memory_order_relaxed);
 	} else {
-		SndPost(run_until_time, 0, 0, 0);
+		SndPost(run_until_time, line, 0, 0);
+		SndAt[line] = atomic_load_explicit(&SndPub, memory_order_relaxed);
+	}
+	if (SndLate && SndStep - SndSeen > SND_LAG) {
+		const unsigned seen = SndSeen++ % SND_LINES;
+		if ((int32_t) (atomic_load_explicit(&SndDone, memory_order_acquire) - SndAt[seen]) < 0) {
+			if (atomic_load_explicit(&SndSleeping, memory_order_seq_cst)) {
+				SndWake();
+			}
+			while ((int32_t) (atomic_load_explicit(&SndDone, memory_order_acquire) - SndAt[seen]) < 0) {
+				sched_yield();
+			}
+		}
+		SCU_SetInt(SCU_INT_SCSP, SndLines[seen]);
 	}
 	// Balanced and Fast: the sound CPU and chip catch up less often (the SH-2s don't wait on them).
 	return timestamp + (satMode == SAT_MODE_EXACT ? 128 : 512);  // (Mednafen FIXME: 128)
@@ -2096,7 +2155,9 @@ void SOUND_StartFrame(void)
 	SndWait();
 	SndWaits = 0;
 	atomic_store_explicit(&SndWantInline, false, memory_order_relaxed);
-	SndAsync = SndAllowed && !SCSP.MCIEB;
+	SndLate = satMode == SAT_MODE_TURBO && SCSP.MCIEB;
+	SndSeen = SndStep;
+	SndAsync = SndAllowed && (SndLate || !SCSP.MCIEB);
 	if (SndAsync && !SndStarted) {
 		SndStarted = pthread_create(&SndThread, NULL, SndEntry, NULL) == 0;
 		SndAllowed = SndStarted;
@@ -2110,6 +2171,9 @@ int32_t SOUND_FlushOutput(int16_t* buf, int32_t capacity)
 	if (atomic_load_explicit(&SndWantInline, memory_order_relaxed)) {
 		// (The sound CPU enabled the main CPU's interrupt during the frame.)
 		SndAsync = false;
+		RecalcMainInt();
+	}
+	if (SndLate) {
 		RecalcMainInt();
 	}
 	int32_t n = MIN((int32_t) IBufferCount, capacity);

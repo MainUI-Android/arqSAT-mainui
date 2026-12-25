@@ -511,6 +511,27 @@ void SS_Reset(bool powering_up)
 	CART_Reset(powering_up);
 }
 
+// "SEGA SEGASATURN " at 0x06002000.
+enum { DISC_HEADER = 0x2000 / 2 };
+
+static bool DiscAwaited;
+
+void satAwaitDisc(void)
+{
+	memset(&WorkRAMH[DISC_HEADER], 0, 16);
+	sh2CodeChanged();
+	DiscAwaited = true;
+}
+
+bool satDiscAwaited(void)
+{
+	static const uint16_t id[8] = { 0x5345, 0x4741, 0x2053, 0x4547, 0x4153, 0x4154, 0x5552, 0x4E20 };
+	if (DiscAwaited && !memcmp(&WorkRAMH[DISC_HEADER], id, sizeof(id))) {
+		DiscAwaited = false;
+	}
+	return DiscAwaited;
+}
+
 // ---- Loading and running
 
 static uint8_t SCU_MSH2VectorFetch(void)
@@ -572,6 +593,7 @@ bool satInit(const uint8_t* bios, size_t biosSize, unsigned smpcArea, int cartTy
 	InitEvents();
 	sh2JitInit(&next_event_ts);
 	SS_Reset(true);
+	DiscAwaited = false;
 	return true;
 }
 
@@ -581,6 +603,8 @@ int32_t satEmulateFrame(struct SatFrame* frame)
 	cur_clock_div = SMPC_StartFrame(frame);
 	UpdateSMPCInput(0);
 	VDP2_StartFrame(frame, cur_clock_div == 61);
+	// (A frame starts the same after a state is loaded as when it goes on.)
+	sh2FrameStart();
 	SOUND_StartFrame();
 	cheatApply();
 
@@ -662,6 +686,22 @@ static __attribute__((cold)) void busLoaded(void)
 	// (SH7095_DB, the last value on the data bus, can be any 32 bits.)
 }
 
+// Exact and Balanced keep the two instructions an SH-2 fetched last (IBuffer) and take the second from
+// there; Fast and Turbo fetch each from memory, and leave the buffer and the cache as they were long
+// before. A state of theirs would run an old instruction in Exact at once, and games stopped. The one in
+// the pipeline is one of the two in Exact and Balanced, so where it isn't, the state is another mode's:
+// both are fetched again, and the cache starts empty.
+static __attribute__((cold)) void fetchLoaded(struct Sh2* c)
+{
+	const uint32_t last = (c->PC - 2) & ~1u;
+	// (Balanced's recompiled code keeps the buffer only where the next fetch is from it.)
+	if (satMode < SAT_MODE_BALANCED || (satMode == SAT_MODE_BALANCED && (last & 2)) || c->Pipe_IF == (uint16_t) (last & 2 ? c->IBuffer : c->IBuffer >> 16)) {
+		return;
+	}
+	c->IBuffer = sh2JitFetchWord(c, last & ~2u) << 16 | sh2JitFetchWord(c, last | 2);
+	sh2CachePurge(c);
+}
+
 // Where the cart's type is in a state, from its start (set by each save or measure).
 static size_t CartTypeAt;
 
@@ -710,7 +750,10 @@ bool satStateAction(struct StateMem* sm, bool load)
 	STATE_VAR(sm, load, times);
 	STATE_VAR(sm, load, order);
 	STATE_VAR(sm, load, SH7095_mem_timestamp);
-	STATE_VAR(sm, load, SH7095_BusLock);
+	// (The bus is never locked in a state, busLoaded(): the place holds whether the disc is awaited.)
+	uint32_t awaited = DiscAwaited;
+	STATE_VAR(sm, load, awaited);
+	DiscAwaited = awaited == 1;
 	STATE_VAR(sm, load, SH7095_DB);
 	static uint16_t Before[sizeof(WorkRAMH) / sizeof(WorkRAMH[0])];
 	if (load) {
@@ -741,6 +784,9 @@ bool satStateAction(struct StateMem* sm, bool load)
 		if (sm->failed) {
 			return false;
 		}
+		// (All memory code can run from is there now, the cart's too.)
+		fetchLoaded(&CPU[0]);
+		fetchLoaded(&CPU[1]);
 		BackupRAM_Dirty = true;
 		if (!RestoreEvents(times, order)) {
 			InitEvents();

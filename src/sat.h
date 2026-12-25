@@ -44,6 +44,10 @@ void SS_RequestMLExit(void);
 void SS_RequestEHLExit(void);
 void ForceEventUpdates(const sscpu_timestamp_t timestamp);
 void SS_Reset(bool powering_up);
+// Whether the BIOS has yet to read the disc's header (IP.BIN) into the work RAM, which it does just before it starts
+// the disc, since satAwaitDisc(), after a power-on or a reset. Once it has, false for good. Kept in the states.
+void satAwaitDisc(void);
+bool satDiscAwaited(void);
 // Runs the events due by the bus time (for memory handlers whose state the events change).
 void satCheckEventsByMemTS(void);
 

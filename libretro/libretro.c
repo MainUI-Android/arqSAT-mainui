@@ -9,6 +9,7 @@
 #include <strings.h>
 #include <time.h>
 #include <dirent.h>
+#include <pthread.h>
 #include <zlib.h>
 
 #include "archive.h"
@@ -73,7 +74,12 @@ static int lastW, lastH;
 // The picture's resolution: the GPU renderer's, or the software renderer's (cpuScaled: its sprites and
 // polygons drawn again by the CPU at that size).
 static int glScale = 1;
+static struct retro_hw_render_callback hw;
 static bool cpuScaled;
+
+static void aheadWait(void);
+static void aheadDrop(void);
+static void aheadStop(void);
 
 static void logNone(enum retro_log_level level, const char* fmt, ...)
 {
@@ -119,6 +125,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 
 static bool setEject(bool eject)
 {
+	aheadWait();
 	trayOpen = eject;
 	if (!loaded) {
 		return true;
@@ -196,14 +203,19 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Auto uses the BIOS file in the system folder, or arqSAT's own open BIOS when there's none. Applies when a "
 		"game next starts.",
 		NULL, "system", CHOICES({ "Auto", NULL }, { "Open BIOS", NULL }), "Auto" },
-	{ "arq_sat_fast_boot", "Fast Boot", NULL, "Skips the open BIOS's intro. Applies when a game next starts.",
+	{ "arq_sat_fast_boot", "Fast Boot", NULL, "Skips the BIOS's intro. Applies when a game next starts.",
 		NULL, "system", CHOICES({ "Off", NULL }, { "On", NULL }), "Off" },
 	{ "arq_sat_language", "BIOS Language", NULL, "Set with the clock, from the host's, when a game starts.",
 		NULL, "system", CHOICES({ "English", NULL }, { "German", NULL }, { "French", NULL }, { "Spanish", NULL }, { "Italian", NULL }, { "Japanese", NULL }), "English" },
-	{ "arq_sat_video_delay", "Video Delay", NULL,
-		"1 Frame shows each picture a frame later, so the CPU doesn't wait for the backgrounds to finish drawing: "
-		"faster where they're heavy, at a frame more lag. Software renderer only.",
-		NULL, "system_performance", CHOICES({ "Off", NULL }, { "1 Frame", NULL }), "Off" },
+	{ "arq_sat_video_delay", "One Frame Late", NULL,
+		"Faster when drawing is what slows the game down, for one frame more input lag: the CPU doesn't wait for the "
+		"backgrounds to finish drawing. Software renderer only.",
+		NULL, "system_performance", CHOICES({ "Off", NULL }, { "1 Frame", "On" }), "Off" },
+	{ "arq_sat_frame_ahead", "Work a Frame Ahead", NULL,
+		"On runs the console on a thread of its own, a frame ahead of what is shown, so quick frames make up for "
+		"slow ones: steadier on slow devices, at a frame more lag. Takes One Frame Late's place, and Mid-frame Input "
+		"does nothing with it. Software renderer only. Applies when a game next starts.",
+		NULL, "system_performance", CHOICES({ "Off", NULL }, { "On", NULL }), "Off" },
 	{ "arq_sat_renderer", "Renderer", NULL,
 		"Software draws everything on the CPU. OpenGL and Vulkan draw the sprites and polygons on the GPU too, at the "
 		"Resolution below; backgrounds other than rotating ones keep their own. Applies when a game next starts.",
@@ -363,7 +375,11 @@ void retro_set_input_state(retro_input_state_t cb)
 	controlsCallbacks(environ_cb, input_poll_cb, input_state_cb);
 }
 
-void retro_set_controller_port_device(unsigned port, unsigned device) { controlsSetDevice(port, device); }
+void retro_set_controller_port_device(unsigned port, unsigned device)
+{
+	aheadWait();
+	controlsSetDevice(port, device);
+}
 void retro_init(void) {}
 void retro_deinit(void) {}
 
@@ -712,6 +728,60 @@ static void stvEepromSave(void)
 	}
 }
 
+// ---- A frame ahead (arq_sat_frame_ahead): the console's frames run on a thread of their own, and retro_run
+// starts one and shows the one before. Between two retro_runs a frame may be running, so everything else that
+// touches the machine waits for it first (aheadWait). After n retro_runs the machine has run n frames, as
+// without it: only what is shown is a frame behind, and none of this is in the states.
+
+struct Shown {
+	uint32_t* out;  // the picture, w x h
+	int w, h, scale;
+	bool interlaced;
+	int16_t sound[2 * 4096];
+	int soundFrames;
+};
+
+// The frames after a start or a loaded state shown at once: loads come every frame with rewind, run-ahead and
+// netplay, and each would leave a frame that must not be shown.
+enum { AHEAD_SETTLE = 30 };
+static bool aheadAsked;
+// The work RAM as the last whole frame left it, for a frontend that reads it between retro_runs (achievements).
+static uint8_t (*aheadRam)[sizeof(WorkRAMH)];  // low, high
+_Static_assert(sizeof(WorkRAML) == sizeof(WorkRAMH), "aheadRam");
+static int aheadSettle;
+static struct Shown shown[2];
+static int aheadSlot;       // the one the thread's frame goes in
+static bool aheadPending;   // the last frame run hasn't been shown
+static bool aheadBusy, aheadQuit, aheadStarted;
+static pthread_t aheadThread;
+static pthread_mutex_t aheadLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t aheadGo = PTHREAD_COND_INITIALIZER, aheadDone = PTHREAD_COND_INITIALIZER;
+
+static bool aheadOn(void)
+{
+	return aheadAsked && hw.context_type == RETRO_HW_CONTEXT_NONE;
+}
+
+static void aheadWait(void)
+{
+	if (!aheadStarted) {
+		return;
+	}
+	pthread_mutex_lock(&aheadLock);
+	while (aheadBusy) {
+		pthread_cond_wait(&aheadDone, &aheadLock);
+	}
+	pthread_mutex_unlock(&aheadLock);
+}
+
+// The machine is somewhere else now: the frame not shown yet isn't to be.
+static void aheadDrop(void)
+{
+	aheadWait();
+	aheadPending = false;
+	aheadSettle = AHEAD_SETTLE;
+}
+
 static void readAgain(void)
 {
 	input_poll_cb();
@@ -722,7 +792,8 @@ static void applyInputOptions(void)
 {
 	controlsCallbacks(environ_cb, input_poll_cb, input_state_cb);
 	controlsApply();
-	satMidFrameInput = optionOn("arq_sat_midframe_input", "On") ? readAgain : NULL;
+	// (The frontend's input is only read on its own thread.)
+	satMidFrameInput = optionOn("arq_sat_midframe_input", "On") && !aheadOn() ? readAgain : NULL;
 }
 
 static int optionNumber(const char* key, int otherwise)
@@ -737,7 +808,7 @@ static void applyVideoOptions(void)
 	const int last = optionNumber(pal ? "arq_sat_last_line_pal" : "arq_sat_last_line", pal ? 287 : 239);
 	shownLines = MAX(first, last) - first + 1;
 	VDP2REND_SetVideoParams(true, first, MAX(first, last), !optionOn("arq_sat_h_overscan", "Crop"), optionOn("arq_sat_h_blend", "On"));
-	VDP2REND_SetFrameDelay(optionOn("arq_sat_video_delay", "1 Frame"));
+	VDP2REND_SetFrameDelay(optionOn("arq_sat_video_delay", "1 Frame") && !aheadOn());
 	VDP2REND_SetRotationScale(optionNumber("arq_sat_rbg_resolution", 2));
 	VDP1_SetMeshBlend(optionOn("arq_sat_mesh", "On"));
 	VDP1_SetWireframe(optionOn("arq_sat_wireframe", "On"));
@@ -983,7 +1054,6 @@ static void savesWritten(void)
 // ---- The GPU renderer: Arqulators' gfx on the frontend's OpenGL context or Vulkan device, the VDP1 drawn
 // there (vdp1_gl.c), and the picture drawn straight into the frontend's
 
-static struct retro_hw_render_callback hw;
 static const struct retro_hw_render_interface_vulkan* vulkan;
 static GfxDevice* gpu;
 // Compiled programs (GL program binaries, Vulkan pipelines) are kept in system/arqSAT/cache, so a game started
@@ -1134,6 +1204,8 @@ static void pictureGiven(GfxTexture* picture)
 	}
 }
 
+static bool skipIntro;  // Fast Boot with a BIOS file
+
 bool retro_load_game(const struct retro_game_info* info)
 {
 	const bool noDisc = !info || !info->path || !info->path[0];
@@ -1221,6 +1293,8 @@ bool retro_load_game(const struct retro_game_info* info)
 			bios = NULL;
 		}
 	}
+	// (A BIOS file ends its intro itself, and starts the game, when X, Y, Z, L or R is pressed; at the others it opens its menu.)
+	skipIntro = bios && !stv && game.saturn && optionOn("arq_sat_fast_boot", "On");
 	if (!bios) {
 		// arqSAT's own (bios/), its intro left out for Fast Boot.
 		if (!open) {
@@ -1282,6 +1356,9 @@ bool retro_load_game(const struct retro_game_info* info)
 	free(rom);
 	if (!ok) {
 		return false;
+	}
+	if (skipIntro) {
+		satAwaitDisc();
 	}
 	static const char* const languages[] = { "English", "German", "French", "Spanish", "Italian", "Japanese" };
 	uint8_t lang = 0;
@@ -1345,10 +1422,17 @@ bool retro_load_game(const struct retro_game_info* info)
 		const bool gpu = glScale >= 3 || (glScale == 2 && optionOn("arq_sat_fine_shading", "On"));
 		VDP2REND_SetCompose(hw.context_type != RETRO_HW_CONTEXT_NONE && (mix ? atoi(mix) != 0 : gpu));
 	}
-	{
-	}
+	aheadAsked = optionOn("arq_sat_frame_ahead", "On");
+	// (Again, now that it and the renderer are known.)
+	applyVideoOptions();
+	applyInputOptions();
+	aheadDrop();
 	free(pixels);
 	free(out);
+	for (int i = 0; i < 2; i++) {
+		free(shown[i].out);
+		shown[i].out = NULL;
+	}
 	free(lineWidths);
 	pixels = calloc((size_t) 704 * 576 * glScale * glScale, sizeof(uint32_t));
 	out = calloc((size_t) 704 * 576 * glScale * glScale, sizeof(uint32_t));
@@ -1357,10 +1441,14 @@ bool retro_load_game(const struct retro_game_info* info)
 	if (cpuScaled) {
 		VDP1_GpuSync();
 	}
+	free(aheadRam);
+	aheadRam = aheadOn() ? calloc(2, sizeof(*aheadRam)) : NULL;
 	static struct retro_memory_descriptor workRam[] = {
 		{ RETRO_MEMDESC_SYSTEM_RAM, WorkRAML, 0, 0x00200000, 0, 0, sizeof(WorkRAML), "Work RAM Low" },
 		{ RETRO_MEMDESC_SYSTEM_RAM, WorkRAMH, 0, 0x06000000, 0, 0, sizeof(WorkRAMH), "Work RAM High" },
 	};
+	workRam[0].ptr = aheadRam ? (void*) aheadRam[0] : (void*) WorkRAML;
+	workRam[1].ptr = aheadRam ? (void*) aheadRam[1] : (void*) WorkRAMH;
 	struct retro_memory_map map = { workRam, 2 };
 	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
 	bool achievements = true;
@@ -1382,6 +1470,7 @@ void retro_unload_game(void)
 	if (!loaded) {
 		return;
 	}
+	aheadStop();
 	savesWritten();
 	satMidFrameInput = NULL;
 	if (rotation) {
@@ -1430,7 +1519,7 @@ static bool pictureRow(const struct SatFrame* f, int row, uint32_t* dst, int wid
 
 // The lines of the displayed rectangle at one width (the widest; narrower ones stretched).
 // (copy false: only its size.)
-static void picture(const struct SatFrame* f, int* w, int* h, bool copy)
+static void picture(const struct SatFrame* f, uint32_t* out, int* w, int* h, bool copy)
 {
 	int width = 0;
 	for (int y = f->y; y < f->y + f->h; y++) {
@@ -1470,6 +1559,21 @@ static void picture(const struct SatFrame* f, int* w, int* h, bool copy)
 	}
 }
 
+// The displayed rectangle where it stands in the frame, if every row of it is shown as it is there at
+// width: the frontend can read it from there. NULL: a picture has to be made of it.
+static const uint32_t* pictureAsIs(const struct SatFrame* f, int width)
+{
+	if (f->interlaced && deinterlace) {
+		return NULL;
+	}
+	for (int y = f->y; y < f->y + f->h; y++) {
+		if (f->lineWidths[y] != width) {
+			return NULL;
+		}
+	}
+	return f->pixels + (size_t) f->y * f->pitch + f->x;
+}
+
 // The console's backup memory once the frontend has filled it from the game's save file: a blank one
 // formatted as a new console's, then the saves to import added.
 static void backupReady(void)
@@ -1492,8 +1596,124 @@ static void backupReady(void)
 	}
 }
 
+static void geometryShown(int w, int h, int scale, bool interlaced)
+{
+	if (w != lastW || h != lastH) {
+		struct retro_game_geometry g = { w, h, 704 * glScale, 576 * glScale, aspect((interlaced ? h / 2 : h) / scale) };
+		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
+		lastW = w;
+		lastH = h;
+	}
+}
+
+// Backup memory written out a few seconds after it last changed.
+static void savesWatched(void)
+{
+	const bool systemChanged = BackupRAM_Dirty;
+	BackupRAM_Dirty = false;
+	if (CART_GetClearNVDirty() || systemChanged) {
+		cartFlushCountdown = 180;
+	} else if (cartFlushCountdown && !--cartFlushCountdown) {
+		savesWritten();
+	}
+}
+
+static void aheadFrame(struct Shown* s)
+{
+	const int scale = vdp1GlOn() ? vdp1GlScale() : 1;
+	struct SatFrame f = { pixels, 704 * scale, lineWidths, 0, 0, 0, 0, s->sound, 4096, 0, false, false, scale };
+	satEmulateFrame(&f);
+	picture(&f, s->out, &s->w, &s->h, true);
+	s->scale = scale;
+	s->interlaced = f.interlaced;
+	s->soundFrames = f.soundFrames;
+}
+
+static void* aheadEntry(void* arg)
+{
+	(void) arg;
+	pthread_mutex_lock(&aheadLock);
+	for (;;) {
+		while (!aheadBusy && !aheadQuit) {
+			pthread_cond_wait(&aheadGo, &aheadLock);
+		}
+		if (aheadQuit) {
+			break;
+		}
+		struct Shown* const s = &shown[aheadSlot];
+		pthread_mutex_unlock(&aheadLock);
+		aheadFrame(s);
+		pthread_mutex_lock(&aheadLock);
+		aheadBusy = false;
+		pthread_cond_signal(&aheadDone);
+	}
+	pthread_mutex_unlock(&aheadLock);
+	return NULL;
+}
+
+// The thread and its pictures, made when first needed. False: there's no room for them.
+static bool aheadReady(void)
+{
+	for (int i = 0; i < 2; i++) {
+		if (!shown[i].out && !(shown[i].out = malloc((size_t) 704 * 576 * glScale * glScale * sizeof(uint32_t)))) {
+			return false;
+		}
+	}
+	if (!aheadStarted) {
+		aheadQuit = false;
+		aheadStarted = pthread_create(&aheadThread, NULL, aheadEntry, NULL) == 0;
+	}
+	return aheadStarted;
+}
+
+static void aheadStop(void)
+{
+	aheadDrop();
+	if (aheadStarted) {
+		pthread_mutex_lock(&aheadLock);
+		aheadQuit = true;
+		pthread_cond_signal(&aheadGo);
+		pthread_mutex_unlock(&aheadLock);
+		pthread_join(aheadThread, NULL);
+		aheadStarted = false;
+	}
+}
+
+static void aheadShow(const struct Shown* s)
+{
+	geometryShown(s->w, s->h, s->scale, s->interlaced);
+	video_cb(s->out, s->w, s->h, s->w * sizeof(uint32_t));
+	if (s->soundFrames > 0) {
+		audio_batch_cb(s->sound, s->soundFrames);
+	}
+}
+
+// retro_run with the frame before waited for and the input read: the next one started, and that one shown.
+static void aheadRun(void)
+{
+	const struct Shown* const before = aheadPending ? &shown[aheadSlot] : NULL;
+	aheadSlot ^= 1;
+	pthread_mutex_lock(&aheadLock);
+	aheadBusy = true;
+	pthread_cond_signal(&aheadGo);
+	pthread_mutex_unlock(&aheadLock);
+	if (before) {
+		aheadShow(before);
+	} else if (aheadSettle) {
+		aheadSettle--;
+		aheadWait();
+		aheadShow(&shown[aheadSlot]);
+		return;
+	} else {
+		// The step ahead: the last picture once more.
+		video_cb(NULL, lastW, lastH, 0);
+	}
+	aheadPending = true;
+}
+
 void retro_run(void)
 {
+	aheadWait();
 	if (backupPending) {
 		backupPending = false;
 		backupReady();
@@ -1505,6 +1725,15 @@ void retro_run(void)
 	}
 	input_poll_cb();
 	controlsRead();
+	if (aheadOn() && aheadReady()) {
+		savesWatched();
+		if (aheadRam) {
+			memcpy(aheadRam[0], WorkRAML, sizeof(WorkRAML));
+			memcpy(aheadRam[1], WorkRAMH, sizeof(WorkRAMH));
+		}
+		aheadRun();
+		return;
+	}
 	// (The larger picture only while the GPU's VDP1 is up; the buffers are sized for it either way.)
 	const int scale = vdp1GlOn() ? vdp1GlScale() : 1;
 	struct SatFrame f = { pixels, 704 * scale, lineWidths, 0, 0, 0, 0, sound, 4096, 0, false, false, scale };
@@ -1524,15 +1753,14 @@ void retro_run(void)
 		}
 	}
 	int w, h;
-	picture(&f, &w, &h, onCpu);
-	if (w != lastW || h != lastH) {
-		struct retro_game_geometry g = { w, h, 704 * glScale, 576 * glScale, aspect((f.interlaced ? h / 2 : h) / scale) };
-		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
-		lastW = w;
-		lastH = h;
-	}
+	picture(&f, NULL, &w, &h, false);
+	geometryShown(w, h, scale, f.interlaced);
 	// Into the frontend's picture: the lines mixed on the CPU first, then the GPU's lines over them.
 	GfxTexture* const target = hw.context_type != RETRO_HW_CONTEXT_NONE ? pictureTarget(w, h) : NULL;
+	const uint32_t* const asIs = target ? NULL : pictureAsIs(&f, w);
+	if (onCpu && !asIs) {
+		picture(&f, out, &w, &h, true);
+	}
 	if (target && vdp1GlOn()) {
 		if (onCpu) {
 			vdp1GlShow(out, w, h, target);
@@ -1545,24 +1773,23 @@ void retro_run(void)
 	} else if (target && vdp1GlShow(out, w, h, target)) {
 		pictureGiven(target);
 		video_cb(RETRO_HW_FRAME_BUFFER_VALID, w, h, 0);
+	} else if (asIs) {
+		video_cb(asIs, w, h, f.pitch * sizeof(uint32_t));
 	} else {
 		video_cb(out, w, h, w * sizeof(uint32_t));
 	}
 	if (f.soundFrames > 0) {
 		audio_batch_cb(sound, f.soundFrames);
 	}
-	// Backup memory written out a few seconds after it last changed.
-	const bool systemChanged = BackupRAM_Dirty;
-	BackupRAM_Dirty = false;
-	if (CART_GetClearNVDirty() || systemChanged) {
-		cartFlushCountdown = 180;
-	} else if (cartFlushCountdown && !--cartFlushCountdown) {
-		savesWritten();
-	}
+	savesWatched();
 }
 
 void retro_reset(void)
 {
+	aheadDrop();
+	if (skipIntro) {
+		satAwaitDisc();
+	}
 	SS_Reset(false);
 }
 
@@ -1572,6 +1799,7 @@ size_t retro_serialize_size(void)
 	if (!loaded) {
 		return 0;
 	}
+	aheadWait();
 	struct StateMem sm = { NULL, 0, 0, false };
 	satStateAction(&sm, false);
 	return sm.pos;
@@ -1579,12 +1807,14 @@ size_t retro_serialize_size(void)
 
 bool retro_serialize(void* data, size_t size)
 {
+	aheadWait();
 	struct StateMem sm = { data, size, 0, false };
 	return loaded && satStateAction(&sm, false);
 }
 
 bool retro_unserialize(const void* data, size_t size)
 {
+	aheadDrop();
 	struct StateMem sm = { (uint8_t*) data, size, 0, false };
 	if (!loaded || !satStateAction(&sm, true)) {
 		return false;
@@ -1611,6 +1841,7 @@ static void cheatsApplied(void)
 
 void retro_cheat_reset(void)
 {
+	aheadWait();
 	for (unsigned i = 0; i < USER_CHEATS; i++) {
 		free(userCheats[i]);
 		userCheats[i] = NULL;
@@ -1623,6 +1854,7 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code)
 	if (index >= USER_CHEATS) {
 		return;
 	}
+	aheadWait();
 	free(userCheats[index]);
 	userCheats[index] = enabled && code ? strdup(code) : NULL;
 	cheatsApplied();
@@ -1631,11 +1863,12 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code)
 // The console's own backup memory as the frontend's save file; work RAM for achievements.
 void* retro_get_memory_data(unsigned id)
 {
+	aheadWait();
 	switch (id) {
 	case RETRO_MEMORY_SAVE_RAM:
 		return sharedSystem ? NULL : BackupRAM;
 	case RETRO_MEMORY_SYSTEM_RAM:
-		return WorkRAMH;
+		return aheadRam ? (void*) aheadRam[1] : (void*) WorkRAMH;
 	}
 	return NULL;
 }

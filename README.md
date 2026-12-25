@@ -31,7 +31,7 @@ This builds the libretro core, `arq_sat_libretro.so` (with `libretro/arq_sat_lib
 
 The core uses the BIOS for the disc's region from the frontend's system folder: `sega_101.bin`
 (Japan) or `mpr-17933.bin` (North America and Europe). Without one it runs its own open BIOS, built
-from the sources in [bios/](bios/README.md); the Fast Boot option skips its intro. Started without a
+from the sources in [bios/](bios/README.md); the Fast Boot option skips the intro of either. Started without a
 disc, or with a music CD, the open BIOS shows the saves and plays the CD; discs go in through the
 frontend's disc control.
 
@@ -74,7 +74,8 @@ The core's Mode option, Fast by default (it takes effect on the next start; `SAT
   other modes, and it is still being built.
 
 In Fast and Turbo the sound CPU and chip run on a thread of their own, with the same results as on
-the emulation's thread (`ARQ_SAT_SOUNDTHREAD=0` keeps them there).
+the emulation's thread (`ARQ_SAT_SOUNDTHREAD=0` keeps them there). In Turbo the main CPU sees the
+sound chip's interrupt, when it has enabled it, about 0.14 ms late, on the thread or not.
 
 On AArch64 and x86-64 the SH-2s and the SCU DSP's programs are recompiled in every mode (`ARQ_SAT_JIT=0` and
 `ARQ_SAT_DSPJIT=0` leave them to the interpreter). The DSP's recompiler has the interpreter's results.
