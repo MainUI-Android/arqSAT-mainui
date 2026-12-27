@@ -145,7 +145,7 @@ void cheatApply(void)
 		if (base == WorkRAMH) {
 			sh2CodeWrite(c->addr, byte ? 1 : 2);
 		} else {
-			sh2IcWrite(c->addr);
+			sh2CodeWriteAt(c->addr & ~(byte ? 0u : 1u), byte ? 1 : 2, false);
 		}
 		if (byte) {
 			ne16_wbo_be8(base, off, (uint8_t) value(c));

@@ -100,7 +100,7 @@ void satBusCs0(uint32_t A, uint32_t* DB, unsigned size, bool IsWrite, bool Burst
 		}
 		if (IsWrite) {
 			const uint32_t v = *DB >> (((A & 1) ^ (2 - size)) << 3);
-			sh2IcWrite(A);
+			sh2CodeWriteAt(A, size, !SH2DMAHax);
 			if (size == 1) {
 				ne16_wbo_be8(WorkRAML, A & 0xFFFFF, v);
 			} else {
@@ -757,9 +757,13 @@ bool satStateAction(struct StateMem* sm, bool load)
 	STATE_VAR(sm, load, SH7095_DB);
 	static uint16_t Before[sizeof(WorkRAMH) / sizeof(WorkRAMH[0])];
 	if (load) {
-		memcpy(Before, WorkRAMH, sizeof(WorkRAMH));
+		memcpy(Before, WorkRAML, sizeof(WorkRAML));
 	}
 	STATE_VAR(sm, load, WorkRAML);
+	if (load) {
+		sh2CodeLoadedAt(0x00200000, Before, WorkRAML);
+		memcpy(Before, WorkRAMH, sizeof(WorkRAMH));
+	}
 	STATE_VAR(sm, load, WorkRAMH);
 	if (load) {
 		sh2CodeLoaded(Before, WorkRAMH);
