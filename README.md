@@ -46,6 +46,12 @@ They need MAME's `stvbios.zip` in the system folder or `mame/bios`. Select inser
 test switch and R3 the service switch. The cabinet's settings are kept as `<game>.eep` in the save
 folder.
 
+## Analog sticks
+
+Analog Deadzone and Analog Sensitivity set how the sticks move the 3D Control Pad, the Arcade Racer and
+the Mission Sticks. Sensitivity (100% to 150%) is for a stick that doesn't reach all the way: at 115%,
+87% of the way counts as all of it. Stick as D-Pad presses at half of the stick's own travel at any setting.
+
 ## Modes
 
 The core's Mode option, Fast by default (it takes effect on the next start; `SATRUN_MODE` for

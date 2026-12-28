@@ -15,6 +15,11 @@ if(ARQ_SAT_IPO AND ARQ_SAT_LTO)
 	set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 endif()
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -fno-stack-protector)
+# 64-bit ARM: every function starts a cache line, so that a change in one doesn't move the rest about in the small
+# cores' instruction cache (it did, by 1-2% of a frame).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+	add_compile_options(-falign-functions=64)
+endif()
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 

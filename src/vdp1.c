@@ -3109,6 +3109,24 @@ uint16_t VDP1_Read16_DB(uint32_t A)
 	return ReadReg((A - 0x100000) >> 1);
 }
 
+// n long words of the VRAM or of the picture being drawn, from A on up (all in the one of them): what
+// VDP1_Read16_DB() has for their halves.
+void VDP1_ReadLongs(uint32_t A, uint32_t* longs, unsigned n)
+{
+	A &= 0x1FFFFC;
+	if (A < 0x080000) {
+		for (unsigned i = 0; i < n; i++, A += 4) {
+			longs[i] = (uint32_t) VRAM[A >> 1] << 16 | VRAM[(A >> 1) + 1];
+		}
+		return;
+	}
+	V1Wait();
+	const uint16_t* const fb = FB[FBDrawWhich];
+	for (unsigned i = 0; i < n; i++, A += 4) {
+		longs[i] = (uint32_t) fb[(FBAddr(A) >> 1) & 0x1FFFF] << 16 | fb[(FBAddr(A | 2) >> 1) & 0x1FFFF];
+	}
+}
+
 void VDP1_StateAction(struct StateMem* sm, bool load)
 {
 	V1Wait();

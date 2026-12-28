@@ -32,6 +32,7 @@ static retro_input_state_t state_cb;
 static unsigned device[PLAYERS] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 static bool tap[2];
 static int deadzone;           // of 32767
+static int fullTravel = 32767; // where a stick counts as pushed all the way (Analog Sensitivity)
 static int mouseScale = 256;   // 256 = 1:1
 static int mouseRest[PLAYERS][2];
 static bool gunTouch, crosshair;
@@ -155,6 +156,9 @@ void controlsApply(void)
 	}
 	const char* v = optionValue(environ_cb, "arq_sat_deadzone");
 	deadzone = (v ? atoi(v) : 15) * 32767 / 100;
+	v = optionValue(environ_cb, "arq_sat_sensitivity");
+	const int sensitivity = v ? atoi(v) : 100;
+	fullTravel = 32767 * 100 / (sensitivity >= 100 ? sensitivity : 100);
 	v = optionValue(environ_cb, "arq_sat_mouse_sensitivity");
 	mouseScale = (v ? atoi(v) : 100) * 256 / 100;
 	gunTouch = optionIs(environ_cb, "arq_sat_gun_input", "Touchscreen");
@@ -177,7 +181,8 @@ static bool button(unsigned port, unsigned id)
 	return state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 }
 
-// A stick's axis (-32767..32767, the deadzone taken out and the rest stretched over the range).
+// A stick's axis (-32767..32767, the deadzone taken out and the rest up to fullTravel stretched over the
+// range). Analog Sensitivity moves only the far end, so the deadzone stays where it's set.
 static int axis(unsigned port, unsigned index, unsigned id)
 {
 	int v = state_cb(port, RETRO_DEVICE_ANALOG, index, id);
@@ -185,7 +190,7 @@ static int axis(unsigned port, unsigned index, unsigned id)
 	if (mag <= deadzone) {
 		return 0;
 	}
-	v = (v < 0 ? -1 : 1) * (int) ((int64_t) (mag - deadzone) * 32767 / (32767 - deadzone));
+	v = (v < 0 ? -1 : 1) * (int) ((int64_t) (mag - deadzone) * 32767 / (fullTravel - deadzone));
 	return v < -32767 ? -32767 : v > 32767 ? 32767 : v;
 }
 

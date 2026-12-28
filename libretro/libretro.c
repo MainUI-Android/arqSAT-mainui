@@ -95,7 +95,7 @@ void retro_get_system_info(struct retro_system_info* info)
 {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqSAT";
-	info->library_version = "1.1";
+	info->library_version = "1.2";
 	info->valid_extensions = "cue|chd|m3u|zip|7z|ccd|iso|mds|ecm";
 	info->need_fullpath = true;
 	info->block_extract = true;
@@ -279,6 +279,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", CHOICES({ "Left Stick", NULL }, { "Right Stick", NULL }, { "Off", NULL }), "Left Stick" },
 	{ "arq_sat_deadzone", "Analog Deadzone", NULL, "How far a stick moves before it counts.",
 		NULL, "input", CHOICES({ "0%", NULL }, { "5%", NULL }, { "10%", NULL }, { "15%", NULL }, { "20%", NULL }, { "25%", NULL }, { "30%", NULL }), "15%" },
+	{ "arq_sat_sensitivity", "Analog Sensitivity", NULL,
+		"How far the sticks' movement counts, for a stick that doesn't reach all the way: at 115%, 87% of the way is all the way.",
+		NULL, "input", CHOICES({ "100%", NULL }, { "105%", NULL }, { "110%", NULL }, { "115%", NULL }, { "120%", NULL }, { "125%", NULL }, { "130%", NULL }, { "140%", NULL }, { "150%", NULL }), "100%" },
 	{ "arq_sat_mouse_sensitivity", "Mouse Sensitivity", NULL, NULL,
 		NULL, "input", CHOICES({ "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL }, { "200%", NULL }), "100%" },
 	{ "arq_sat_gun_input", "Gun Input", NULL, "Light Gun takes the frontend's light gun; Touchscreen aims where the screen is touched.",

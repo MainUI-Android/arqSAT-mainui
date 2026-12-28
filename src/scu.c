@@ -1227,6 +1227,46 @@ static INLINE void DMA_Run(struct DMALevelS* d)
 	}
 }
 
+// The other way: a run in aligned long words from VDP1's VRAM or drawn picture to the high work RAM. (Games
+// read the picture back to mix it themselves.) A write there takes no time, a read 1 for each half.
+static INLINE void DMA_RunBack(struct DMALevelS* d)
+{
+	const uint32_t compare = (uint32_t) (int8_t) d->WATable->compare;
+	const uint32_t from = d->CurReadBase + 4;
+	uint32_t A = d->CurWriteAddr;
+	uint32_t n, k = 0;
+	if (d->WATable->write_addr_delta != 4 || !d->ReadAdd || d->ReadBus != BUS_B || (A & 3) || d->CurReadSub != 4 || d->CurByteCount <= compare || from - 0x05C00000 >= 0x100000) {
+		return;
+	}
+	n = (d->CurByteCount - compare - 1) >> 2;  // (after each of these the count is still over compare)
+	n = MIN(n, (0x80000 - (from & 0x7FFFF)) >> 2);
+	n = MIN(n, DMA_RUN);
+	if (n < 4) {
+		return;
+	}
+	int32_t time = SCU_DMA_TimeCounter, overhead = SCU_DMA_ReadOverhead;
+	while (k < n && time < SCU_DMA_RunUntil) {
+		time -= overhead;
+		overhead = -2;
+		k++;
+	}
+	if (!k) {
+		return;
+	}
+	uint32_t longs[DMA_RUN];
+	VDP1_ReadLongs(from, longs, k);
+	for (uint32_t i = 0; i < k; i++, A += 4) {
+		sh2CodeWrite(A, 4);
+		ne16_wbo_be32(WorkRAMH, A & 0xFFFFF, longs[i]);
+	}
+	d->Buffer = (k > 1 ? (uint64_t) longs[k - 2] : d->Buffer) << 32 | longs[k - 1];
+	d->CurReadBase += 4 * k;
+	d->CurWriteAddr = A;
+	d->CurByteCount -= 4 * k;
+	SCU_DMA_TimeCounter = time;
+	SCU_DMA_ReadOverhead = overhead;
+}
+
 static NO_INLINE bool DMA_Loop(struct DMALevelS* d)
 {
 	const unsigned WriteBus = d->WriteBus;
@@ -1245,6 +1285,12 @@ static NO_INLINE bool DMA_Loop(struct DMALevelS* d)
 			DMA_Write(d, WriteBus, 2, DMA_Read(d, 2));
 			break;
 		case 0x4:
+			if (WriteBus == BUS_C) {
+				DMA_RunBack(d);
+				if (SCU_DMA_TimeCounter >= SCU_DMA_RunUntil) {
+					continue;
+				}
+			}
 			DMA_Write(d, WriteBus, 4, DMA_Read(d, 4));
 			break;
 		}

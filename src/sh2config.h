@@ -30,6 +30,9 @@
 extern uint16_t WorkRAMH[0x80000];
 // Plain memory (A: the low 27 bits), read through SH7095_FastMap: the BIOS and both work RAMs.
 #define SH2_PLAIN(A) ((((A) >> 21) & 0x3F) == 1 || ((A) & 0x06000000) == 0x06000000 || !((A) & 0x07F00000))
+// The low work RAM (A: the low 27 bits), read without satBusCs0: a halfword at a time, and what each takes.
+#define SH2_CS0_RAM(A) ((A) >= 0x00200000 && (A) < 0x00300000)
+#define SH2_CS0_RAM_CYCLES 7
 // Where the recompiler compiles from (A: the low 27 bits): the BIOS and the work RAMs' first mirrors.
 #define SH2_CODE(A) ((A) < 0x00080000 || ((A) >= 0x00200000 && (A) < 0x00300000) || ((A) >= 0x06000000 && (A) < 0x06100000))
 // The rest of that memory, whose compiled code Turbo keeps count of as the high work RAM's: the low work RAM

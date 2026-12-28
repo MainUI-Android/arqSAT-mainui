@@ -372,6 +372,7 @@ struct RotVars {
 	int32_t kx, ky;    // .16
 	bool use_coeff;
 	uint32_t base_coeff;
+	bool flat;  // the line's coefficients are all the same (RotCoeffs)
 	struct TileFetcher tf;
 };
 
@@ -960,8 +961,10 @@ static void GetWinRotAB(void)
 
 static void ApplyWin(const unsigned wlayer, uint64_t* buf)
 {
+	const uint64_t* const spr = LB.spr;  // (buf itself, for the sprites)
 	unsigned x = 0;
 	for (unsigned piece = 0; piece < 5; piece++) {
+		const unsigned end = PL.WinPieces[piece];
 		bool xmet[2];
 		xmet[0] = ((x >= PL.Window[0].CurXStart) & (x <= PL.Window[0].CurXEnd));
 		xmet[1] = ((x >= PL.Window[1].CurXStart) & (x <= PL.Window[1].CurXEnd));
@@ -972,15 +975,15 @@ static void ApplyWin(const unsigned wlayer, uint64_t* buf)
 		if (!((cwv[0] ^ cwv[1]) | (cc_cwv[0] ^ cc_cwv[1]))) {
 			// Fast path (no sprite window, or it wouldn't have an effect in this piece)
 			if (cwv[0]) {
-				for (; LIKELY(x < PL.WinPieces[piece]); x++) {
+				for (; LIKELY(x < end); x++) {
 					buf[x] &= ~(uint64_t) 0xFFFFFFFF;
 				}
 			} else if (cc_cwv[0]) {
-				for (; LIKELY(x < PL.WinPieces[piece]); x++) {
+				for (; LIKELY(x < end); x++) {
 					buf[x] &= ~(uint64_t) (1u << PIX_CCE_SHIFT);
 				}
 			}
-			x = PL.WinPieces[piece];
+			x = end;
 		} else {
 			uint64_t masks[2];
 			for (unsigned i = 0; i < 2; i++) {
@@ -993,8 +996,11 @@ static void ApplyWin(const unsigned wlayer, uint64_t* buf)
 				}
 				masks[i] = m;
 			}
-			for (; LIKELY(x < PL.WinPieces[piece]); x++) {
-				buf[x] &= masks[(LB.spr[x] >> PIX_SWBIT_SHIFT) & 1];
+			// (Without a table, so that several dots are done at once.)
+			const uint64_t differ = masks[0] ^ masks[1];
+#pragma GCC ivdep
+			for (; LIKELY(x < end); x++) {
+				buf[x] &= masks[0] ^ (differ & (0 - ((spr[x] >> PIX_SWBIT_SHIFT) & 1)));
 			}
 		}
 	}
@@ -1165,6 +1171,21 @@ static INLINE uint64_t MakeNBGRBGPix(const struct TileFetcher* tf, const bool TA
 	return pbor | ((uint64_t) rgb24 << PIX_RGB_SHIFT);
 }
 
+static INLINE uint64_t MakeNBG23Pix(const bool TA_igntp, const unsigned TA_PrioMode, const unsigned TA_CCMode, uint32_t dcc, uint32_t pbor, const int16_t* sfcode_lut, uint32_t colcacheoffs)
+{
+	uint32_t rgb24 = ColorCache[(colcacheoffs + dcc) & 2047];
+	if (TA_CCMode == 3) {
+		pbor |= ((int32_t) rgb24 >> 31) & (1 << PIX_CCE_SHIFT);
+	}
+	if (TA_PrioMode == 2 || TA_CCMode == 2) {
+		pbor &= *(const int16_t*) ((const uint8_t*) sfcode_lut + (dcc & 0xE));
+	}
+	if (!TA_igntp && !dcc) {
+		pbor = 0;
+	}
+	return pbor + ((uint64_t) rgb24 << PIX_RGB_SHIFT);
+}
+
 static INLINE void T_DrawNBG(const bool TA_bmen, const unsigned TA_bpp, const bool TA_isrgb, const bool TA_igntp, const unsigned TA_PrioMode, const unsigned TA_CCMode, const unsigned n, uint64_t* bgbuf, const unsigned w, const uint32_t pix_base_or)
 {
 	const bool VCSEn = ((SCRCTL >> (n << 3)) & 0x1) && !(MZCTL & (1u << n));
@@ -1204,6 +1225,45 @@ static INLINE void T_DrawNBG(const bool TA_bmen, const unsigned TA_bpp, const bo
 			bgbuf[i] = MakeNBGRBGPix(&tf, TA_bmen, TA_bpp, TA_isrgb, TA_igntp, TA_PrioMode, TA_CCMode, pix_base_or, sfcode_lut, ix, iy);
 			xc += xcinc;
 		}
+	} else if (!TA_isrgb && TA_bpp <= 8 && xcinc == 0x100) {
+		// Not zoomed: a cell at a time, its row of dots read once.
+		for (unsigned i = 0; i < w;) {
+			const uint32_t ix = xc >> 8;
+			const unsigned n8 = MIN(8 - (ix & 7), w - i);
+			if (VCSEn) {
+				iy = PL.vcscr[n][(i + 7) >> 3];
+			}
+			tfFetch(&tf, false, TA_bpp, TA_bmen, ix, iy);
+			// (turn: 7 when the cell is flipped.)
+			const uint16_t* const vrb = tf.tile_vrb;
+			const unsigned turn = tf.cellx_xor & 7;
+			uint64_t row;
+			if (TA_bpp == 4) {
+				row = ((uint32_t) vrb[0] << 16) | vrb[1];
+			} else {
+				row = ((uint64_t) vrb[0] << 48) | ((uint64_t) vrb[1] << 32) | ((uint32_t) vrb[2] << 16) | vrb[3];
+			}
+			uint32_t pbor = pix_base_or;
+			if (TA_CCMode == 1 || TA_CCMode == 2) {
+				pbor |= (tf.scc << PIX_CCE_SHIFT);
+			}
+			if (TA_PrioMode == 1 || TA_PrioMode == 2) {
+				pbor |= (tf.spr << PIX_PRIO_SHIFT);
+			}
+			const uint32_t pcco = tf.pcco;
+			uint64_t* const to = bgbuf + i;
+			if (LIKELY(n8 == 8)) {
+				for (unsigned k = 0; k < 8; k++) {
+					to[k] = MakeNBG23Pix(TA_igntp, TA_PrioMode, TA_CCMode, (row >> ((k ^ turn ^ 7) * TA_bpp)) & ((1u << TA_bpp) - 1), pbor, sfcode_lut, pcco);
+				}
+			} else {
+				for (unsigned k = 0; k < n8; k++) {
+					to[k] = MakeNBG23Pix(TA_igntp, TA_PrioMode, TA_CCMode, (row >> ((((ix + k) & 7) ^ turn ^ 7) * TA_bpp)) & ((1u << TA_bpp) - 1), pbor, sfcode_lut, pcco);
+				}
+			}
+			i += n8;
+			xc += n8 << 8;
+		}
 	} else {
 		for (unsigned i = 0; LIKELY(i < w); i++) {
 			const uint32_t ix = xc >> 8;
@@ -1220,21 +1280,6 @@ static INLINE void T_DrawNBG(const bool TA_bmen, const unsigned TA_bpp, const bo
 	}
 }
 
-
-static INLINE uint64_t MakeNBG23Pix(const bool TA_igntp, const unsigned TA_PrioMode, const unsigned TA_CCMode, uint32_t dcc, uint32_t pbor, const int16_t* sfcode_lut, uint32_t colcacheoffs)
-{
-	uint32_t rgb24 = ColorCache[(colcacheoffs + dcc) & 2047];
-	if (TA_CCMode == 3) {
-		pbor |= ((int32_t) rgb24 >> 31) & (1 << PIX_CCE_SHIFT);
-	}
-	if (TA_PrioMode == 2 || TA_CCMode == 2) {
-		pbor &= *(const int16_t*) ((const uint8_t*) sfcode_lut + (dcc & 0xE));
-	}
-	if (!TA_igntp && !dcc) {
-		pbor = 0;
-	}
-	return pbor + ((uint64_t) rgb24 << PIX_RGB_SHIFT);
-}
 
 static INLINE uint64_t vcp64(unsigned i)
 {
@@ -1401,8 +1446,39 @@ static void RotCoeffs(const struct VDP2Rend_LIB* lib, struct RotVars* rv, const 
 	for (unsigned i = 0; i < 2; i++) {
 		start[i] = lib->rv[i].KAstAccum + (uint32_t) (((int64_t) lib->rv[i].DKAst * rfrac) >> 8);
 		rv[i].base_coeff = coeff[i] = ReadCoeff(i, GetCoeffAddr(i, start[i]));
+		rv[i].flat = false;
 	}
 	if (!lc && !rv[0].use_coeff && !rv[1].use_coeff && EffRPMD != 2) {
+		return;
+	}
+	if (den == 1 && !(bank_tab[0] || bank_tab[1] || bank_tab[2] || bank_tab[3])) {
+		// None read for each dot: the line's first ones are used all along it.
+		const bool byCoeff = EffRPMD == 2;
+		const uint8_t set = coeff[0] >> 31;
+		const uint32_t one[2] = { (byCoeff && set) ? coeff[1] : coeff[0], coeff[1] };
+		rv[0].flat = rv[1].flat = true;
+		if (lc && (KTCTL[0] & 0x10) && (byCoeff || (KTCTL[1] & 0x10))) {
+			const uint8_t code[2] = { (coeff[0] >> 24) & 0x7F, (coeff[1] >> 24) & 0x7F };
+			for (unsigned x = 0; x < w; x++) {
+				lc[x] = code[byCoeff ? 0 : sel[x]];
+			}
+		} else if (lc && !byCoeff && ((KTCTL[0] | KTCTL[1]) & 0x10)) {
+			for (unsigned x = 0; x < w; x++) {
+				if (KTCTL[sel[x]] & 0x10) {
+					lc[x] = (coeff[sel[x]] >> 24) & 0x7F;
+				}
+			}
+		}
+		if (byCoeff) {
+			memset(sel, set, w);
+			for (unsigned x = 0; x < w; x++) {
+				out[x] = one[0];
+			}
+		} else {
+			for (unsigned x = 0; x < w; x++) {
+				out[x] = one[sel[x]];
+			}
+		}
 		return;
 	}
 	for (unsigned x = 0, p = 0; LIKELY(x < w); x++) {
@@ -1503,6 +1579,81 @@ static INLINE void T_DrawRBG(const bool TA_bmen, const unsigned TA_bpp, const bo
 	MakeSFCodeLUT(TA_PrioMode, TA_CCMode, (rn ? 0 : 4), sfcode_lut);
 	// A cell's fetch depends only on its column, the whole Y and whether it's outside the plane.
 	uint64_t fetched[2] = { ~(uint64_t) 0, ~(uint64_t) 0 };
+	if (!TA_bmen && P->den == 1) {
+		// The console's own dots, a run that uses one parameter set at a time.
+		uint8_t* const sel = P->sel;
+		for (unsigned i = 0; i < w;) {
+			const unsigned ab = sel[i];
+			unsigned end = i + 1;
+			while (end < w && sel[end] == ab) {
+				end++;
+			}
+			struct RotVars* const r = &P->rotv[ab];
+			struct TileFetcher* const tf = &r->tf;
+			// (What a dot is made from, kept apart from tf, which a write to sel could change for all
+			// the compiler knows.)
+			struct TileFetcher dot;
+			dot.tile_vrb = tf->tile_vrb;
+			dot.cellx_xor = tf->cellx_xor;
+			dot.pcco = tf->pcco;
+			dot.spr = tf->spr;
+			dot.scc = tf->scc;
+			const uint32_t doxm = tf->doxm, doym = tf->doym;
+			const bool clearOutside = tf->PlaneOver & 2;
+			const uint32_t Yp = r->Yp;
+			const uint32_t dX = r->dX, dY = r->dY;
+			uint32_t Xs = r->Xsp + dX * i, Ys = r->Ysp + dY * i;
+			const int64_t subX = P->subX[ab][0], subY = P->subY[ab][0];
+			const unsigned use = (KTCTL[ab] >> 2) & 0x3;
+			const uint32_t* const coeffs = P->coeff;
+			const bool perDot = r->use_coeff && !rn && !r->flat;
+			uint32_t coeff = r->use_coeff ? (rn ? r->base_coeff : coeffs[i]) : 0;
+			uint32_t Xp = r->Xp;
+			int32_t kx = r->kx, ky = r->ky;
+			uint64_t have = fetched[ab];
+			bool first = r->use_coeff;
+			for (; i < end; i++) {
+				if (perDot || first) {
+					if (perDot) {
+						coeff = coeffs[i];
+					}
+					first = false;
+					const uint32_t sext = sign_x_to_s32(24, coeff);
+					if (use == 3) {
+						Xp = sext << 2;
+					} else {
+						if (use != 2) {
+							kx = sext;
+						}
+						if (use != 1) {
+							ky = sext;
+						}
+					}
+				}
+				const int64_t sx = (int64_t) (int32_t) Xs * 256 + subX;
+				const int64_t sy = (int64_t) (int32_t) Ys * 256 + subY;
+				Xs += dX;
+				Ys += dY;
+				const uint32_t ix = (Xp + (uint32_t) ((kx * sx) >> 24)) >> 10;
+				const uint32_t iy = (Yp + (uint32_t) ((ky * sy) >> 24)) >> 10;
+				const bool outside = (ix & doxm) | (iy & doym);
+				const uint64_t key = ((uint64_t) (ix >> 3) << 33) | ((uint64_t) iy << 1) | outside;
+				if (key != have) {
+					have = key;
+					tfFetch(tf, true, TA_bpp, TA_bmen, ix, iy);
+					dot.tile_vrb = tf->tile_vrb;
+					dot.cellx_xor = tf->cellx_xor;
+					dot.pcco = tf->pcco;
+					dot.spr = tf->spr;
+					dot.scc = tf->scc;
+				}
+				sel[i] = ((int32_t) coeff < 0) | (outside & clearOutside);
+				bgbuf[i] = MakeNBGRBGPix(&dot, TA_bmen, TA_bpp, TA_isrgb, TA_igntp, TA_PrioMode, TA_CCMode, pix_base_or, sfcode_lut, ix, iy);
+			}
+			fetched[ab] = have;
+		}
+		return;
+	}
 	for (unsigned i = 0, p = 0; LIKELY(i < w); i++) {
 		for (unsigned q = 0; q < P->den; q++, p++) {
 			const unsigned ab = P->sel[p];
@@ -2393,11 +2544,12 @@ static INLINE void MixNeonSetup(struct MixNeon* n, const uint64_t back_pix)
 	}
 }
 
-// cc: the color calculation too, without line color or a special mode (MixIt's, with the layer under
-// the top one: the null pixel at first, and a sprite shadow pixel never).
-static INLINE bool MixNeon4(const struct MixNeon* n, const bool rbgdualen, const bool cc, const bool ccrtmd, const bool ccmd, const uint64_t* const* src, const uint32_t i, uint32_t* target)
+// cc: the color calculation too, without a special mode (MixIt's, with the layer under the top one: the
+// null pixel at first, and a sprite shadow pixel never; or with the line color, lines from lclut by lc).
+static INLINE bool MixNeon4(const struct MixNeon* n, const uint32_t* lclut, const uint8_t* lc, const uint32_t linePix, const bool rbgdualen, const bool cc, const bool ccrtmd, const bool ccmd, const uint64_t* const* src, const uint32_t i, uint32_t* target)
 {
 	uint32x4_t rank = vdupq_n_u32(7), flags = n->backFlags, rgb = n->backRgb;
+#pragma GCC unroll 6
 	for (unsigned k = rbgdualen ? 3 : 0; k < 6; k++) {
 		const uint32x4_t a = vreinterpretq_u32_u64(vld1q_u64(src[k] + i)), b = vreinterpretq_u32_u64(vld1q_u64(src[k] + i + 2));
 		const uint32x4_t f = vuzp1q_u32(a, b), c = vuzp2q_u32(a, b);
@@ -2412,24 +2564,35 @@ static INLINE bool MixNeon4(const struct MixNeon* n, const bool rbgdualen, const
 		if (vmaxvq_u32(vtstq_u32(flags, vdupq_n_u32((1u << PIX_CCE_SHIFT) | (1u << PIX_DOSHAD_SHIFT))))) {
 			return false;
 		}
-	} else if (vmaxvq_u32(vorrq_u32(vtstq_u32(flags, vdupq_n_u32(1u << PIX_DOSHAD_SHIFT)), vandq_u32(cce, vtstq_u32(flags, vdupq_n_u32(1u << PIX_LCE_SHIFT)))))) {
+	} else if (vmaxvq_u32(vtstq_u32(flags, vdupq_n_u32(1u << PIX_DOSHAD_SHIFT)))) {
 		return false;
 	} else if (vmaxvq_u32(cce)) {
-		// The layer under the top one: the back pixel when it isn't the top, else the null pixel.
-		const uint32x4_t backUnder = vcgtq_u32(rank, vdupq_n_u32(7));
-		uint32x4_t rank2 = vbslq_u32(backUnder, vdupq_n_u32(7), vdupq_n_u32(6));
-		uint32x4_t flags2 = vandq_u32(backUnder, n->backFlags), rgb2 = vandq_u32(backUnder, n->backRgb);
-		for (unsigned k = rbgdualen ? 3 : 0; k < 6; k++) {
-			const uint32x4_t a = vreinterpretq_u32_u64(vld1q_u64(src[k] + i)), b = vreinterpretq_u32_u64(vld1q_u64(src[k] + i + 2));
-			const uint32x4_t f = vuzp1q_u32(a, b), c = vuzp2q_u32(a, b);
-			const uint32x4_t r = vaddq_u32(vandq_u32(vshrq_n_u32(f, PIX_PRIO_TEST_SHIFT), vdupq_n_u32(0xFF)), vdupq_n_u32(k));
-			uint32x4_t over = vandq_u32(vcgtq_u32(r, rank2), vcltq_u32(r, rank));
-			if (k == 5) {
-				over = vbicq_u32(over, vtstq_u32(f, vdupq_n_u32(1u << PIX_DOSHAD_SHIFT)));
+		const uint32x4_t byLine = vtstq_u32(flags, vdupq_n_u32(1u << PIX_LCE_SHIFT));
+		uint32x4_t flags2 = vdupq_n_u32(linePix), rgb2 = vdupq_n_u32(0);
+		if (vminvq_u32(vorrq_u32(byLine, vmvnq_u32(cce))) == 0) {
+			// The layer under the top one: the back pixel when it isn't the top, else the null pixel.
+			const uint32x4_t backUnder = vcgtq_u32(rank, vdupq_n_u32(7));
+			uint32x4_t rank2 = vbslq_u32(backUnder, vdupq_n_u32(7), vdupq_n_u32(6));
+			flags2 = vandq_u32(backUnder, n->backFlags);
+			rgb2 = vandq_u32(backUnder, n->backRgb);
+#pragma GCC unroll 6
+			for (unsigned k = rbgdualen ? 3 : 0; k < 6; k++) {
+				const uint32x4_t a = vreinterpretq_u32_u64(vld1q_u64(src[k] + i)), b = vreinterpretq_u32_u64(vld1q_u64(src[k] + i + 2));
+				const uint32x4_t f = vuzp1q_u32(a, b), c = vuzp2q_u32(a, b);
+				const uint32x4_t r = vaddq_u32(vandq_u32(vshrq_n_u32(f, PIX_PRIO_TEST_SHIFT), vdupq_n_u32(0xFF)), vdupq_n_u32(k));
+				uint32x4_t over = vandq_u32(vcgtq_u32(r, rank2), vcltq_u32(r, rank));
+				if (k == 5) {
+					over = vbicq_u32(over, vtstq_u32(f, vdupq_n_u32(1u << PIX_DOSHAD_SHIFT)));
+				}
+				rank2 = vbslq_u32(over, r, rank2);
+				flags2 = vbslq_u32(over, f, flags2);
+				rgb2 = vbslq_u32(over, c, rgb2);
 			}
-			rank2 = vbslq_u32(over, r, rank2);
-			flags2 = vbslq_u32(over, f, flags2);
-			rgb2 = vbslq_u32(over, c, rgb2);
+		}
+		if (vmaxvq_u32(vandq_u32(byLine, cce))) {
+			const uint32_t line[4] = { lclut[lc[i]], lclut[lc[i + 1]], lclut[lc[i + 2]], lclut[lc[i + 3]] };
+			flags2 = vbslq_u32(byLine, vdupq_n_u32(linePix), flags2);
+			rgb2 = vbslq_u32(byLine, vld1q_u32(line), rgb2);
 		}
 		const uint8x16_t fore = vreinterpretq_u8_u32(rgb), sec = vreinterpretq_u8_u32(rgb2);
 		uint8x16_t mixed;
@@ -2500,7 +2663,7 @@ static INLINE void T_MixIt(const bool TA_rbgdualen, const unsigned TA_Special, c
 	for (uint32_t i = 0; LIKELY(i < w); i++) {
 #if defined(__aarch64__)
 		// (Not with the gradation, whose blur runs from pixel to pixel.)
-		if (TA_Special != MIXIT_SPECIAL_GRAD && !(i & 3) && i + 4 <= w && MixNeon4(&neon, TA_rbgdualen, TA_Special == MIXIT_SPECIAL_NONE, TA_CCRTMD, TA_CCMD, neonSrc, i, target)) {
+		if (TA_Special != MIXIT_SPECIAL_GRAD && !(i & 3) && i + 4 <= w && MixNeon4(&neon, lclut, lc, line_pix_l, TA_rbgdualen, TA_Special == MIXIT_SPECIAL_NONE, TA_CCRTMD, TA_CCMD, neonSrc, i, target)) {
 			i += 3;
 			continue;
 		}
