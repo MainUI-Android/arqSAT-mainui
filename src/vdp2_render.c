@@ -2523,7 +2523,13 @@ enum {
 // The mixer for four pixels at once where none of them blends or is a sprite shadow (most pixels):
 // the topmost layer's color, its color offset and shadow. False, with nothing written, when one of
 // the four needs more.
+// The layers with nothing on the line, bits by MixSrc's order (the sprites always count).
+static _Thread_local unsigned MixOff;
+
 struct MixNeon {
+	const uint64_t* src[6];  // the layers mixed, lowest first (the sprites last)
+	uint32x4_t order[6];     // each one's place among all six
+	unsigned layers;
 	uint32x4_t backFlags, backRgb;
 	uint8x16_t offsUp[2], offsDown[2];
 };
@@ -2546,14 +2552,14 @@ static INLINE void MixNeonSetup(struct MixNeon* n, const uint64_t back_pix)
 
 // cc: the color calculation too, without a special mode (MixIt's, with the layer under the top one: the
 // null pixel at first, and a sprite shadow pixel never; or with the line color, lines from lclut by lc).
-static INLINE bool MixNeon4(const struct MixNeon* n, const uint32_t* lclut, const uint8_t* lc, const uint32_t linePix, const bool rbgdualen, const bool cc, const bool ccrtmd, const bool ccmd, const uint64_t* const* src, const uint32_t i, uint32_t* target)
+static INLINE bool MixNeon4(const struct MixNeon* n, const uint32_t* lclut, const uint8_t* lc, const uint32_t linePix, const unsigned layers, const bool cc, const bool ccrtmd, const bool ccmd, const uint32_t i, uint32_t* target)
 {
 	uint32x4_t rank = vdupq_n_u32(7), flags = n->backFlags, rgb = n->backRgb;
 #pragma GCC unroll 6
-	for (unsigned k = rbgdualen ? 3 : 0; k < 6; k++) {
-		const uint32x4_t a = vreinterpretq_u32_u64(vld1q_u64(src[k] + i)), b = vreinterpretq_u32_u64(vld1q_u64(src[k] + i + 2));
+	for (unsigned k = 0; k < layers; k++) {
+		const uint32x4_t a = vreinterpretq_u32_u64(vld1q_u64(n->src[k] + i)), b = vreinterpretq_u32_u64(vld1q_u64(n->src[k] + i + 2));
 		const uint32x4_t f = vuzp1q_u32(a, b), c = vuzp2q_u32(a, b);
-		const uint32x4_t r = vaddq_u32(vandq_u32(vshrq_n_u32(f, PIX_PRIO_TEST_SHIFT), vdupq_n_u32(0xFF)), vdupq_n_u32(k));
+		const uint32x4_t r = vaddq_u32(vandq_u32(vshrq_n_u32(f, PIX_PRIO_TEST_SHIFT), vdupq_n_u32(0xFF)), n->order[k]);
 		const uint32x4_t over = vcgtq_u32(r, rank);
 		rank = vmaxq_u32(rank, r);
 		flags = vbslq_u32(over, f, flags);
@@ -2576,12 +2582,12 @@ static INLINE bool MixNeon4(const struct MixNeon* n, const uint32_t* lclut, cons
 			flags2 = vandq_u32(backUnder, n->backFlags);
 			rgb2 = vandq_u32(backUnder, n->backRgb);
 #pragma GCC unroll 6
-			for (unsigned k = rbgdualen ? 3 : 0; k < 6; k++) {
-				const uint32x4_t a = vreinterpretq_u32_u64(vld1q_u64(src[k] + i)), b = vreinterpretq_u32_u64(vld1q_u64(src[k] + i + 2));
+			for (unsigned k = 0; k < layers; k++) {
+				const uint32x4_t a = vreinterpretq_u32_u64(vld1q_u64(n->src[k] + i)), b = vreinterpretq_u32_u64(vld1q_u64(n->src[k] + i + 2));
 				const uint32x4_t f = vuzp1q_u32(a, b), c = vuzp2q_u32(a, b);
-				const uint32x4_t r = vaddq_u32(vandq_u32(vshrq_n_u32(f, PIX_PRIO_TEST_SHIFT), vdupq_n_u32(0xFF)), vdupq_n_u32(k));
+				const uint32x4_t r = vaddq_u32(vandq_u32(vshrq_n_u32(f, PIX_PRIO_TEST_SHIFT), vdupq_n_u32(0xFF)), n->order[k]);
 				uint32x4_t over = vandq_u32(vcgtq_u32(r, rank2), vcltq_u32(r, rank));
-				if (k == 5) {
+				if (k == layers - 1) {
 					over = vbicq_u32(over, vtstq_u32(f, vdupq_n_u32(1u << PIX_DOSHAD_SHIFT)));
 				}
 				rank2 = vbslq_u32(over, r, rank2);
@@ -2622,6 +2628,32 @@ static INLINE bool MixNeon4(const struct MixNeon* n, const uint32_t* lclut, cons
 	vst1q_u32(target + i, rgb);
 	return true;
 }
+
+// From dot i on, four at a time, to the line's end or the first four that need the long way; where it stopped.
+static INLINE uint32_t MixNeonRun(const struct MixNeon* n, const uint32_t* lclut, const uint8_t* lc, const uint32_t linePix, const bool cc, const bool ccrtmd, const bool ccmd, uint32_t i, const uint32_t w, uint32_t* target)
+{
+	// (A loop for each number of layers, so each is unrolled.)
+#define RUN(layers) \
+	while (i + 4 <= w && MixNeon4(n, lclut, lc, linePix, layers, cc, ccrtmd, ccmd, i, target)) { \
+		i += 4; \
+	}
+	switch (n->layers) {
+	case 3:
+		RUN(3)
+		break;
+	case 4:
+		RUN(4)
+		break;
+	case 5:
+		RUN(5)
+		break;
+	default:
+		RUN(6)
+		break;
+	}
+#undef RUN
+	return i;
+}
 #endif
 
 static INLINE void T_MixIt(const bool TA_rbgdualen, const unsigned TA_Special, const bool TA_CCRTMD, const bool TA_CCMD, uint32_t* target, const unsigned vdp2_line, const unsigned w, const uint32_t back_rgb24, const uint64_t* blursrc)
@@ -2658,14 +2690,27 @@ static INLINE void T_MixIt(const bool TA_rbgdualen, const unsigned TA_Special, c
 	const uint64_t* const neonSrc[6] = { s3, s2, s1, s0, sr, ss };
 	if (TA_Special != MIXIT_SPECIAL_GRAD) {
 		MixNeonSetup(&neon, back_pix);
+		// (At least three.)
+		unsigned spare = TA_rbgdualen ? 0 : 3;
+		neon.layers = 0;
+		for (unsigned k = TA_rbgdualen ? 3 : 0; k < 6; k++) {
+			if (((MixOff >> k) & 1) && spare) {
+				spare--;
+			} else {
+				neon.src[neon.layers] = neonSrc[k];
+				neon.order[neon.layers++] = vdupq_n_u32(k);
+			}
+		}
 	}
 #endif
 	for (uint32_t i = 0; LIKELY(i < w); i++) {
 #if defined(__aarch64__)
 		// (Not with the gradation, whose blur runs from pixel to pixel.)
-		if (TA_Special != MIXIT_SPECIAL_GRAD && !(i & 3) && i + 4 <= w && MixNeon4(&neon, lclut, lc, line_pix_l, TA_rbgdualen, TA_Special == MIXIT_SPECIAL_NONE, TA_CCRTMD, TA_CCMD, neonSrc, i, target)) {
-			i += 3;
-			continue;
+		if (TA_Special != MIXIT_SPECIAL_GRAD && !(i & 3)) {
+			i = MixNeonRun(&neon, lclut, lc, line_pix_l, TA_Special == MIXIT_SPECIAL_NONE, TA_CCRTMD, TA_CCMD, i, w, target);
+			if (i >= w) {
+				break;
+			}
 		}
 #endif
 		uint64_t pix = back_pix;
@@ -3316,7 +3361,19 @@ static NO_INLINE void LinePaint(const uint16_t out_line, const uint16_t vdp2_lin
 			if (composed) {
 				// (The GPU mixes it.)
 			} else if (scale == 1) {
+#if defined(__aarch64__)
+				const unsigned shown = BGON & UserLayerEnableMask;
+				MixOff = (shown & 0x10) ? 0 : 1u << 4;
+				for (unsigned n = 0; n < 4; n++) {
+					if (!((shown >> n) & 1) && !(n == 0 && (BGON & 0x20))) {
+						MixOff |= 1u << (3 - n);
+					}
+				}
+#endif
 				MixItDispatch(rbgdualen, special, CCRTMD, CCMD, target + tvxo, vdp2_line, w, back_rgb24, blursrc);
+#if defined(__aarch64__)
+				MixOff = 0;
+#endif
 				ReorderRGB(target + tvxo, w);
 			} else {
 				// The layers' lines widened, then each row mixed with its own sprite row: the GPU's

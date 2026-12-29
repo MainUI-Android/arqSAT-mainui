@@ -187,6 +187,8 @@ static uint16_t FB[2][0x20000];
 // The VRAM the drawing reads its textures and gouraud tables from: the VRAM, or the worker's copy
 // (Turbo's worker, below).
 static const uint16_t* DrawVram = VRAM;
+// The worker's command brings its gouraud table and its lookup table along (else NULL: the DrawVram's).
+static const uint16_t *DrawGouraud, *DrawLut;
 // Running a command on the worker's side: no timing kept.
 static _Thread_local bool V1Replay;
 
@@ -1817,7 +1819,7 @@ static int32_t RESUME_Line(const uint16_t* cmd_data)
 			LineData.p[1].x = sign_x_to_s32(13, cmd_data[0x6 + (((iter << 1) + 2) & 0x7)] & 0x1FFF) + LocalX;
 			LineData.p[1].y = sign_x_to_s32(13, cmd_data[0x7 + (((iter << 1) + 2) & 0x7)] & 0x1FFF) + LocalY;
 			if (mode & 0x4) {  // Gouraud
-				const uint16_t* gtb = &DrawVram[cmd_data[0xE] << 2];
+				const uint16_t* gtb = DrawGouraud ? DrawGouraud : &DrawVram[cmd_data[0xE] << 2];
 				ret += 2;
 				LineData.p[0].g = gtb[(iter + 0) & 0x3];
 				LineData.p[1].g = gtb[(iter + 1) & 0x3];
@@ -1954,7 +1956,7 @@ static int32_t CMD_Polygon(const uint16_t* cmd_data)
 		p[i].t = 0;
 	}
 	if (gourauden) {
-		const uint16_t* gtb = &DrawVram[cmd_data[0xE] << 2];
+		const uint16_t* gtb = DrawGouraud ? DrawGouraud : &DrawVram[cmd_data[0xE] << 2];
 		ret += 4;
 		for (unsigned i = 0; i < 4; i++) {
 			p[i].g = gtb[i];
@@ -2069,7 +2071,7 @@ static INLINE int32_t SpriteBase(const unsigned format, const uint16_t* cmd_data
 	PrimCorners(format, cmd_data, LocalX, LocalY, p);
 
 	if (cmd_data[0x2] & 0x4) {  // Gouraud
-		const uint16_t* gtb = &DrawVram[cmd_data[0xE] << 2];
+		const uint16_t* gtb = DrawGouraud ? DrawGouraud : &DrawVram[cmd_data[0xE] << 2];
 		ret += 4;
 		for (unsigned i = 0; i < 4; i++) {
 			p[i].g = gtb[i];
@@ -2087,9 +2089,7 @@ static INLINE int32_t SpriteBase(const unsigned format, const uint16_t* cmd_data
 		LineData.cb_or = color & ~0xF;
 		break;
 	case 1:
-		for (unsigned i = 0; i < 16; i++) {
-			LineData.CLUT[i] = DrawVram[((color & ~0x3) << 2) | i];
-		}
+		memcpy(LineData.CLUT, DrawLut ? DrawLut : &DrawVram[(color & ~0x3) << 2], sizeof(LineData.CLUT));
 		ret += 16;
 		break;
 	case 2:
@@ -2182,7 +2182,9 @@ static int32_t (*const resume_table[0x8])(const uint16_t* cmd_data) = {
 enum { V1_RING = 2048, V1_WAKE = 4 };
 // A command whose drawing costs more than a frame's VDP1 cycles (NTSC, 28.6 MHz) goes the exact way.
 enum { V1_HUGE = 477000 };
-static uint16_t V1Ring[V1_RING][0x10];
+// A command as handed over: its words, its gouraud table and its lookup table (when it has them).
+enum { V1_GOURAUD = 0x10, V1_LUT = 0x14, V1_WORDS = 0x24 };
+static uint16_t V1Ring[V1_RING][V1_WORDS];
 static atomic_uint_least32_t V1Pub, V1Done;
 static atomic_bool V1Sleeping, V1Quit;
 static pthread_t V1Thread;
@@ -2199,6 +2201,8 @@ static void V1Draw(const uint16_t* cmd)
 {
 	const unsigned t = cmd[0] & 0xF;
 	V1Replay = true;
+	DrawGouraud = &cmd[V1_GOURAUD];
+	DrawLut = &cmd[V1_LUT];
 	MeshCommand++;
 	int32_t spent = command_table[t](cmd);
 	if (!(cmd[0] & 0x8)) {
@@ -2208,6 +2212,7 @@ static void V1Draw(const uint16_t* cmd)
 		while ((c = resume_table[t & 0x7](cmd)) && (spent += c) <= V1_HUGE) {
 		}
 	}
+	DrawGouraud = DrawLut = NULL;
 	V1Replay = false;
 }
 
@@ -2268,24 +2273,20 @@ static void V1PagesAdd(uint64_t m[2], uint32_t word, uint32_t words)
 	}
 }
 
-// What a command reads of the VRAM as it draws: the Gouraud table, a sprite's texture (word 0 in modes
-// 6 and 7) and lookup table, and for the others the last word (SPDOpaque()). Not page 0 for all of them:
-// the command table is most often there, and written while the last one's still drawn.
+// What a command reads of the VRAM as it draws: a sprite's texture (word 0 in modes 6 and 7), and for
+// the others the last word (SPDOpaque()). Not page 0 for all of them: the command table is most often
+// there, and written while the last one's still drawn. (Its gouraud and lookup tables go with it.)
 static void V1Pages(const uint16_t* cmd, uint64_t m[2])
 {
 	const unsigned t = cmd[0] & 0xF;
-	const uint16_t mode = cmd[0x2];
 	m[0] = m[1] = 0;
 	if (t >= 0x8) {
 		return;
 	}
-	if (mode & 0x4) {
-		V1PagesAdd(m, cmd[0xE] << 2, 4);
-	}
 	if (t >= 0x4) {
 		m[1] |= (uint64_t) 1 << 63;
 	} else {
-		const unsigned cm = (mode >> 3) & 0x7;
+		const unsigned cm = (cmd[0x2] >> 3) & 0x7;
 		if (cm >= 6) {
 			m[0] |= 1;
 			return;
@@ -2293,8 +2294,18 @@ static void V1Pages(const uint16_t* cmd, uint64_t m[2])
 		const uint32_t w = ((cmd[0x5] >> 8) & 0x3F) << 3, h = cmd[0x5] & 0xFF;
 		const uint32_t base = (cmd[0x4] << 2) & (cm == 5 ? ~0x7u : ~0u);
 		V1PagesAdd(m, base, MAX(h, 1u) * MAX(w >> spr_w_shift_tab[cm], 1u));
-		if (cm == 1) {
-			V1PagesAdd(m, (cmd[0x3] & ~0x3) << 2, 16);
+	}
+}
+
+static void V1Fill(uint16_t* c, const uint16_t* cmd)
+{
+	memcpy(c, cmd, 0x10 * sizeof(uint16_t));
+	if ((cmd[0] & 0xF) < 0x8) {
+		if (cmd[0x2] & 0x4) {
+			memcpy(&c[V1_GOURAUD], &VRAM[cmd[0xE] << 2], 4 * sizeof(uint16_t));
+		}
+		if ((cmd[0] & 0xF) < 0x4 && ((cmd[0x2] >> 3) & 0x7) == 1) {
+			memcpy(&c[V1_LUT], &VRAM[(cmd[0x3] & ~0x3) << 2], 16 * sizeof(uint16_t));
 		}
 	}
 }
@@ -2329,14 +2340,16 @@ static void V1Push(const uint16_t* cmd)
 		V1VramAt = VramWrites;
 	}
 	if (!V1Started) {
-		V1Draw(cmd);
+		uint16_t c[V1_WORDS];
+		V1Fill(c, cmd);
+		V1Draw(c);
 		return;
 	}
 	const uint32_t pub = atomic_load_explicit(&V1Pub, memory_order_relaxed);
 	if (pub - atomic_load_explicit(&V1Done, memory_order_acquire) >= V1_RING) {
 		V1WaitFor(V1_RING / 2);
 	}
-	memcpy(V1Ring[pub & (V1_RING - 1)], cmd, sizeof(V1Ring[0]));
+	V1Fill(V1Ring[pub & (V1_RING - 1)], cmd);
 	V1Pages(cmd, V1RingPages[pub & (V1_RING - 1)]);
 	atomic_store_explicit(&V1Pub, pub + 1, memory_order_seq_cst);
 	if (pub + 1 - atomic_load_explicit(&V1Done, memory_order_relaxed) >= V1_WAKE && atomic_load_explicit(&V1Sleeping, memory_order_seq_cst)) {
@@ -2959,7 +2972,10 @@ static INLINE void WriteReg(const unsigned which, const uint16_t value)
 {
 	SS_SetEventNT(&events[SS_EVENT_VDP2], VDP2_Update(SH7095_mem_timestamp));
 	sscpu_timestamp_t nt = VDP1_Update(SH7095_mem_timestamp);
-	V1Wait();
+	// (Of these the drawing reads only TVMR and FBCR.)
+	if ((which == 0x0 && TVMR != (value & 0xF)) || (which == 0x1 && FBCR != (value & 0x1F))) {
+		V1Wait();
+	}
 
 	SS_DBG(SS_DBG_VDP1_REGW, "[VDP1] Register write: 0x%02x: 0x%04x\n", which << 1, value);
 	switch (which) {
