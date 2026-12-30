@@ -1889,6 +1889,20 @@ static INLINE void spinPause(void)
 #endif
 }
 
+// The step (or write) at a place in the ring.
+static void SndRun(const uint32_t at)
+{
+	const unsigned i = at & (SND_RING - 1);
+	if (SndRing[i].size) {
+		uint32_t v = SndRing[i].v;
+		SCSP_RW(SndRing[i].a, &v, SndRing[i].size, true);
+	} else {
+		RunSoundTo(SndRing[i].until);
+		SndLines[SndRing[i].a] = SCSP.MCIPD & SCSP.MCIEB;
+	}
+	atomic_store_explicit(&SndDone, at + 1, memory_order_release);
+}
+
 static void* SndEntry(void* arg)
 {
 	(void) arg;
@@ -1913,15 +1927,7 @@ static void* SndEntry(void* arg)
 			}
 			continue;
 		}
-		const unsigned i = done & (SND_RING - 1);
-		if (SndRing[i].size) {
-			uint32_t v = SndRing[i].v;
-			SCSP_RW(SndRing[i].a, &v, SndRing[i].size, true);
-		} else {
-			RunSoundTo(SndRing[i].until);
-			SndLines[SndRing[i].a] = SCSP.MCIPD & SCSP.MCIEB;
-		}
-		atomic_store_explicit(&SndDone, done + 1, memory_order_release);
+		SndRun(done);
 	}
 }
 
@@ -1929,6 +1935,22 @@ static void SndWake(void)
 {
 	pthread_mutex_lock(&SndLock);
 	pthread_cond_signal(&SndCond);
+	pthread_mutex_unlock(&SndLock);
+}
+
+// The thread asleep: what it was handed is run here, sooner than it would be up. (With its lock held it can't
+// wake, and once up it looks at SndDone again.)
+static void SndRunHere(void)
+{
+	pthread_mutex_lock(&SndLock);
+	if (atomic_load_explicit(&SndSleeping, memory_order_relaxed)) {
+		const uint32_t pub = atomic_load_explicit(&SndPub, memory_order_relaxed);
+		SndIsWorker = true;
+		for (uint32_t at = atomic_load_explicit(&SndDone, memory_order_relaxed); at != pub; at++) {
+			SndRun(at);
+		}
+		SndIsWorker = false;
+	}
 	pthread_mutex_unlock(&SndLock);
 }
 
@@ -1941,7 +1963,7 @@ static bool SndWait(void)
 	unsigned spins = 0;
 	while (atomic_load_explicit(&SndDone, memory_order_acquire) != atomic_load_explicit(&SndPub, memory_order_relaxed)) {
 		if (atomic_load_explicit(&SndSleeping, memory_order_seq_cst)) {
-			SndWake();
+			SndRunHere();
 		} else if (++spins > 4000) {
 			sched_yield();
 		}

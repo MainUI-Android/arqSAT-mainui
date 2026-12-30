@@ -27,6 +27,9 @@
 // mirrored over area 3.
 #define SH2_JIT_RAM WorkRAMH
 #define SH2_JIT_RAM_BITS 20
+// Fast and Turbo without the recompiler: the quick loop (sh2quick.inc), which takes area 3 for that RAM with
+// nothing else to a write there than its timing and sh2IcWrite().
+#define SH2_QUICK
 extern uint16_t WorkRAMH[0x80000];
 // Plain memory (A: the low 27 bits), read through SH7095_FastMap: the BIOS and both work RAMs.
 #define SH2_PLAIN(A) ((((A) >> 21) & 0x3F) == 1 || ((A) & 0x06000000) == 0x06000000 || !((A) & 0x07F00000))

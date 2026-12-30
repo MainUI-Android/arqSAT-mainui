@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * The libretro core. */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,8 @@
 #include <time.h>
 #include <dirent.h>
 #include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
 #include <zlib.h>
 
 #include "archive.h"
@@ -737,7 +740,11 @@ static void stvEepromSave(void)
 // without it: only what is shown is a frame behind, and none of this is in the states.
 
 struct Shown {
-	uint32_t* out;  // the picture, w x h
+	uint32_t* pixels;  // what the frame is drawn into, and its lines' widths
+	int32_t* lineWidths;
+	uint32_t* out;     // for a picture that can't be shown from there (made when first needed)
+	const uint32_t* picture;
+	size_t pitch;
 	int w, h, scale;
 	bool interlaced;
 	int16_t sound[2 * 4096];
@@ -756,6 +763,7 @@ static struct Shown shown[2];
 static int aheadSlot;       // the one the thread's frame goes in
 static bool aheadPending;   // the last frame run hasn't been shown
 static bool aheadBusy, aheadQuit, aheadStarted;
+static atomic_int aheadCopies;  // the halves of aheadRam still to be copied
 static pthread_t aheadThread;
 static pthread_mutex_t aheadLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t aheadGo = PTHREAD_COND_INITIALIZER, aheadDone = PTHREAD_COND_INITIALIZER;
@@ -775,6 +783,84 @@ static void aheadWait(void)
 		pthread_cond_wait(&aheadDone, &aheadLock);
 	}
 	pthread_mutex_unlock(&aheadLock);
+}
+
+// The rows of the last field drawn, which an interlaced picture shows between the next one's: where they are,
+// at any scale. (Set by the thread that runs the machine; read with it waiting.)
+static struct {
+	const uint32_t* pixels;  // NULL: the last picture wasn't interlaced
+	const int32_t* lineWidths;
+	int pitch, scale, field;
+} lastField;
+
+static void fieldDrawn(const struct SatFrame* f)
+{
+	lastField.pixels = f->interlaced ? f->pixels : NULL;
+	lastField.lineWidths = f->lineWidths;
+	lastField.pitch = f->pitch;
+	lastField.scale = f->scale > 1 ? f->scale : 1;
+	lastField.field = f->field;
+}
+
+// Those rows at 1x, after the machine in a save state. Without them the first interlaced picture after a load
+// would have rows from before it.
+enum { FIELD_ROWS = 288, FIELD_WIDTH = 704, FIELD_NONE = -1, FIELD_NOT_KEPT = -2 };
+struct FieldState {
+	char magic[8];
+	int32_t field;  // 0 or 1, or FIELD_*
+	int32_t widths[FIELD_ROWS];
+	uint32_t rows[FIELD_ROWS][FIELD_WIDTH];
+};
+static const char fieldMagic[8] = "arqFLD1";
+
+static void fieldSave(uint8_t* out, bool kept, bool blank)
+{
+	struct FieldState* const st = (struct FieldState*) out;
+	int32_t head[1 + FIELD_ROWS] = { kept ? (lastField.pixels ? lastField.field : FIELD_NONE) : FIELD_NOT_KEPT };
+	memcpy(st->magic, fieldMagic, sizeof(fieldMagic));
+	if (blank || head[0] >= 0) {
+		memset(out + offsetof(struct FieldState, rows), 0, sizeof(st->rows));
+	}
+	const int s = lastField.scale;
+	for (int l = 0; head[0] >= 0 && l < FIELD_ROWS; l++) {
+		const size_t row = (size_t) (l * 2 + lastField.field) * s;
+		const int width = MIN(lastField.lineWidths[row] / s, FIELD_WIDTH);
+		const uint32_t* const from = lastField.pixels + row * lastField.pitch;
+		head[1 + l] = width;
+		uint8_t* const to = out + offsetof(struct FieldState, rows) + (size_t) l * sizeof(st->rows[0]);
+		if (s == 1) {
+			memcpy(to, from, sizeof(st->rows[0]));
+			continue;
+		}
+		uint32_t line[FIELD_WIDTH];
+		for (int x = 0; x < FIELD_WIDTH; x++) {
+			line[x] = from[x * s];
+		}
+		memcpy(to, line, sizeof(line));
+	}
+	memcpy(out + offsetof(struct FieldState, field), head, sizeof(head));
+}
+
+// Into a picture the next frame is drawn in or takes the other field's rows from. No field (< 0) in the state:
+// the rows there are from before the load (with no width, the new field's are shown in their place).
+static void fieldPut(const uint8_t* st, int field, const int32_t* widths, uint32_t* to, int32_t* toWidths, int scale)
+{
+	if (field < 0) {
+		memset(toWidths, 0, (size_t) 576 * scale * sizeof(int32_t));
+		return;
+	}
+	const size_t pitch = (size_t) 704 * scale;
+	for (int l = 0; l < FIELD_ROWS; l++) {
+		uint32_t line[FIELD_WIDTH];
+		memcpy(line, st + offsetof(struct FieldState, rows) + (size_t) l * sizeof(line), sizeof(line));
+		for (int r = 0; r < scale; r++) {
+			const size_t row = (size_t) (l * 2 + field) * scale + r;
+			toWidths[row] = widths[l] * scale;
+			for (size_t x = 0; x < pitch; x++) {
+				to[row * pitch + x] = line[x / scale];
+			}
+		}
+	}
 }
 
 // The machine is somewhere else now: the frame not shown yet isn't to be.
@@ -1430,10 +1516,15 @@ bool retro_load_game(const struct retro_game_info* info)
 	applyVideoOptions();
 	applyInputOptions();
 	aheadDrop();
+	lastField.pixels = NULL;
 	free(pixels);
 	free(out);
 	for (int i = 0; i < 2; i++) {
+		free(shown[i].pixels);
+		free(shown[i].lineWidths);
 		free(shown[i].out);
+		shown[i].pixels = NULL;
+		shown[i].lineWidths = NULL;
 		shown[i].out = NULL;
 	}
 	free(lineWidths);
@@ -1621,12 +1712,60 @@ static void savesWatched(void)
 	}
 }
 
+// Each half of the work RAM's copy by one of the two threads; both done before either goes on.
+static void aheadCopy(const int half)
+{
+	if (!aheadRam) {
+		return;
+	}
+	memcpy(aheadRam[half], half ? WorkRAMH : WorkRAML, sizeof(WorkRAML));
+	atomic_fetch_sub_explicit(&aheadCopies, 1, memory_order_acq_rel);
+	while (atomic_load_explicit(&aheadCopies, memory_order_acquire) > 0) {
+		sched_yield();
+	}
+}
+
+// The other field's rows from the frame before (s has only the ones just drawn).
+static void aheadWeave(const struct SatFrame* f, const struct Shown* before)
+{
+	const int s = f->scale > 1 ? f->scale : 1;
+	for (int row = f->y; row < f->y + f->h; row++) {
+		if (((row / s) & 1) == f->field) {
+			continue;
+		}
+		// (The first line has no other field's row (its width is 0): this field's is shown there.)
+		const bool first = row < s && !f->lineWidths[row];
+		const uint32_t* const from = first ? f->pixels + (size_t) (row + s) * f->pitch : before->pixels + (size_t) row * f->pitch;
+		const int lw = f->lineWidths[row] = first ? f->lineWidths[row + s] : before->lineWidths[row];
+		const int n = MIN(f->x + lw, f->pitch);
+		if (n > 0) {
+			memcpy(f->pixels + (size_t) row * f->pitch, from, n * sizeof(uint32_t));
+		}
+	}
+}
+
 static void aheadFrame(struct Shown* s)
 {
 	const int scale = vdp1GlOn() ? vdp1GlScale() : 1;
-	struct SatFrame f = { pixels, 704 * scale, lineWidths, 0, 0, 0, 0, s->sound, 4096, 0, false, false, scale };
+	struct SatFrame f = { s->pixels, 704 * scale, s->lineWidths, 0, 0, 0, 0, s->sound, 4096, 0, false, false, scale };
 	satEmulateFrame(&f);
-	picture(&f, s->out, &s->w, &s->h, true);
+	if (f.interlaced && deinterlace != 1) {
+		aheadWeave(&f, s == shown ? &shown[1] : &shown[0]);
+	}
+	fieldDrawn(&f);
+	picture(&f, NULL, &s->w, &s->h, false);
+	s->picture = pictureAsIs(&f, s->w);
+	s->pitch = f.pitch * sizeof(uint32_t);
+	if (!s->picture) {
+		if (!s->out) {
+			s->out = malloc((size_t) 704 * 576 * glScale * glScale * sizeof(uint32_t));
+		}
+		if (s->out) {
+			picture(&f, s->out, &s->w, &s->h, true);
+		}
+		s->picture = s->out;
+		s->pitch = s->w * sizeof(uint32_t);
+	}
 	s->scale = scale;
 	s->interlaced = f.interlaced;
 	s->soundFrames = f.soundFrames;
@@ -1645,6 +1784,7 @@ static void* aheadEntry(void* arg)
 		}
 		struct Shown* const s = &shown[aheadSlot];
 		pthread_mutex_unlock(&aheadLock);
+		aheadCopy(1);
 		aheadFrame(s);
 		pthread_mutex_lock(&aheadLock);
 		aheadBusy = false;
@@ -1658,7 +1798,13 @@ static void* aheadEntry(void* arg)
 static bool aheadReady(void)
 {
 	for (int i = 0; i < 2; i++) {
-		if (!shown[i].out && !(shown[i].out = malloc((size_t) 704 * 576 * glScale * glScale * sizeof(uint32_t)))) {
+		if (!shown[i].pixels) {
+			shown[i].pixels = calloc((size_t) 704 * 576 * glScale * glScale, sizeof(uint32_t));
+		}
+		if (!shown[i].lineWidths) {
+			shown[i].lineWidths = calloc((size_t) 576 * glScale, sizeof(int32_t));
+		}
+		if (!shown[i].pixels || !shown[i].lineWidths) {
 			return false;
 		}
 	}
@@ -1685,7 +1831,7 @@ static void aheadStop(void)
 static void aheadShow(const struct Shown* s)
 {
 	geometryShown(s->w, s->h, s->scale, s->interlaced);
-	video_cb(s->out, s->w, s->h, s->w * sizeof(uint32_t));
+	video_cb(s->picture, s->w, s->h, s->pitch);
 	if (s->soundFrames > 0) {
 		audio_batch_cb(s->sound, s->soundFrames);
 	}
@@ -1698,8 +1844,10 @@ static void aheadRun(void)
 	aheadSlot ^= 1;
 	pthread_mutex_lock(&aheadLock);
 	aheadBusy = true;
+	atomic_store_explicit(&aheadCopies, 2, memory_order_relaxed);
 	pthread_cond_signal(&aheadGo);
 	pthread_mutex_unlock(&aheadLock);
+	aheadCopy(0);
 	if (before) {
 		aheadShow(before);
 	} else if (aheadSettle) {
@@ -1730,10 +1878,6 @@ void retro_run(void)
 	controlsRead();
 	if (aheadOn() && aheadReady()) {
 		savesWatched();
-		if (aheadRam) {
-			memcpy(aheadRam[0], WorkRAML, sizeof(WorkRAML));
-			memcpy(aheadRam[1], WorkRAMH, sizeof(WorkRAMH));
-		}
 		aheadRun();
 		return;
 	}
@@ -1745,6 +1889,7 @@ void retro_run(void)
 		gfxGlForget(gpu);
 	}
 	satEmulateFrame(&f);
+	fieldDrawn(&f);
 	// Which of its lines the GPU mixes (all of them, most often: then nothing is copied or uploaded).
 	const struct Vdp2Compose* const comp = hw.context_type != RETRO_HW_CONTEXT_NONE && vdp1GlOn() ? VDP2REND_Compose() : NULL;
 	bool onCpu = !comp, onGpu = false;
@@ -1796,7 +1941,33 @@ void retro_reset(void)
 	SS_Reset(false);
 }
 
-// Save states: the machine's whole state (its size is the same every time).
+static void fieldLoad(const uint8_t* st, size_t size)
+{
+	int32_t head[1 + FIELD_ROWS] = { FIELD_NONE };
+	if (size >= sizeof(struct FieldState) && !memcmp(st, fieldMagic, sizeof(fieldMagic))) {
+		memcpy(head, st + offsetof(struct FieldState, field), sizeof(head));
+	}
+	if (head[0] == FIELD_NOT_KEPT) {
+		return;
+	}
+	if (head[0] < 0 || head[0] > 1) {
+		head[0] = FIELD_NONE;
+	}
+	for (int l = 1; l <= FIELD_ROWS; l++) {
+		head[l] = head[l] < 0 || head[l] > FIELD_WIDTH ? 0 : head[l];
+	}
+	const int scale = vdp1GlOn() ? vdp1GlScale() : 1;
+	fieldPut(st, head[0], head + 1, pixels, lineWidths, scale);
+	for (int i = 0; i < 2; i++) {
+		if (shown[i].pixels && shown[i].lineWidths) {
+			fieldPut(st, head[0], head + 1, shown[i].pixels, shown[i].lineWidths, scale);
+		}
+	}
+	const struct SatFrame f = { .pixels = pixels, .pitch = 704 * scale, .lineWidths = lineWidths, .interlaced = head[0] >= 0, .field = head[0] == 1, .scale = scale };
+	fieldDrawn(&f);
+}
+
+// Save states: the machine's whole state (its size is the same every time), then the last field's rows.
 size_t retro_serialize_size(void)
 {
 	if (!loaded) {
@@ -1805,14 +1976,23 @@ size_t retro_serialize_size(void)
 	aheadWait();
 	struct StateMem sm = { NULL, 0, 0, false };
 	satStateAction(&sm, false);
-	return sm.pos;
+	return sm.pos + sizeof(struct FieldState);
 }
 
 bool retro_serialize(void* data, size_t size)
 {
 	aheadWait();
 	struct StateMem sm = { data, size, 0, false };
-	return loaded && satStateAction(&sm, false);
+	if (!loaded || !satStateAction(&sm, false)) {
+		return false;
+	}
+	if (sm.pos <= size && size - sm.pos >= sizeof(struct FieldState)) {
+		// (Run-ahead's and netplay's states are loaded again soon, or must be the same from both players.)
+		int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+		const bool kept = !environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) || context == RETRO_SAVESTATE_CONTEXT_NORMAL;
+		fieldSave((uint8_t*) data + sm.pos, kept, context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
+	}
+	return true;
 }
 
 bool retro_unserialize(const void* data, size_t size)
@@ -1824,6 +2004,7 @@ bool retro_unserialize(const void* data, size_t size)
 	}
 	backupPending = false;
 	VDP1_GpuSync();
+	fieldLoad(sm.data + sm.pos, sm.pos <= size ? size - sm.pos : 0);
 	return true;
 }
 
