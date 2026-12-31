@@ -157,9 +157,9 @@ static struct {
 	int w, h;
 } P;
 
-bool vdp1GlShow(const uint32_t* pixels, int w, int h, GfxTexture* target)
+bool vdp1GlShowOver(const uint32_t* pixels, int w, int h, int top, GfxTexture* target)
 {
-	if (!D || !target) {
+	if (!D || !target || top >= h) {
 		return false;
 	}
 	if (!P.program) {
@@ -183,15 +183,20 @@ bool vdp1GlShow(const uint32_t* pixels, int w, int h, GfxTexture* target)
 	}
 	flush();
 	passOff();
-	gfxUploadTexture(D, P.tex, 0, 0, w, h, pixels, 0);
-	gfxBeginPass(D, &(struct GfxPass) { .colors = { { target, GFX_DISCARD, false, { 0 } } }, .area = { 0, 0, w, h } });
+	gfxUploadTexture(D, P.tex, 0, top, w, h - top, pixels + (size_t) top * w, 0);
+	gfxBeginPass(D, &(struct GfxPass) { .colors = { { target, top ? GFX_LOAD : GFX_DISCARD, false, { 0 } } }, .area = { 0, 0, w, h } });
 	gfxViewport(D, 0, 0, (float) w, (float) h);
-	gfxScissor(D, 0, 0, w, h);
+	gfxScissor(D, 0, top, w, h - top);
 	gfxUse(D, P.program, &(struct GfxState) { 0 });
 	gfxBindTexture(D, 0, P.tex, (struct GfxSampler) { 0 });
 	gfxDraw(D, 3, 0);
 	gfxEndPass(D);
 	return true;
+}
+
+bool vdp1GlShow(const uint32_t* pixels, int w, int h, GfxTexture* target)
+{
+	return vdp1GlShowOver(pixels, w, h, 0, target);
 }
 
 bool vdp1GlInit(GfxDevice* device, int scale, char* error, size_t errorSize)

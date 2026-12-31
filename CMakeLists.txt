@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.13)
 project(arqSAT C)
 
+# A Mac builds for the other kind of Mac too: the processor asked for, not this one's (one at a time)
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+	if(CMAKE_OSX_ARCHITECTURES MATCHES ";")
+		message(FATAL_ERROR "Build arqSAT for one kind of Mac at a time: CMAKE_OSX_ARCHITECTURES is arm64 or x86_64")
+	endif()
+	set(CMAKE_SYSTEM_PROCESSOR ${CMAKE_OSX_ARCHITECTURES})
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -15,6 +23,10 @@ if(ARQ_SAT_IPO AND ARQ_SAT_LTO)
 	set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 endif()
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -fno-stack-protector)
+if(APPLE)
+	# As on other systems: Apple's compiler makes a global without an initialiser "common"
+	add_compile_options(-fno-common)
+endif()
 # 64-bit ARM: every function starts a cache line, so that a change in one doesn't move the rest about in the small
 # cores' instruction cache (it did, by 1-2% of a frame).
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
@@ -91,13 +103,20 @@ arqulators_spirv(arq_sat src/shaders/vdp1lines.comp src/shaders/vdp1resolve.frag
 target_link_libraries(arq_sat PUBLIC arqulators-gfx)
 set(ARQ_SAT_LINKER_LANGUAGE CXX)
 
-add_executable(satrun tests/satrun.c)
-set_target_properties(satrun PROPERTIES LINKER_LANGUAGE ${ARQ_SAT_LINKER_LANGUAGE})
-target_link_libraries(satrun arq_sat)
+if(NOT APPLE)
+	# It profiles with Linux's timers and counters
+	add_executable(satrun tests/satrun.c)
+	set_target_properties(satrun PROPERTIES LINKER_LANGUAGE ${ARQ_SAT_LINKER_LANGUAGE})
+	target_link_libraries(satrun arq_sat)
+endif()
 
 add_library(arq_sat_libretro SHARED libretro/libretro.c libretro/controls.c)
 target_link_libraries(arq_sat_libretro arq_sat arqulators-libretro)
 set_target_properties(arq_sat_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden LINKER_LANGUAGE ${ARQ_SAT_LINKER_LANGUAGE})
+if(APPLE)
+	# The libretro API is all the core exports
+	target_link_options(arq_sat_libretro PRIVATE -Wl,-exported_symbol,_retro_*)
+endif()
 
 # arq_sat, the standalone app: Arqulators' (arqulators/app) with the core linked in, named by app.cmake
 option(ARQ_SAT_APP "Build arq_sat, the standalone SDL2 app" OFF)

@@ -52,6 +52,14 @@ Analog Deadzone and Analog Sensitivity set how the sticks move the 3D Control Pa
 the Mission Sticks. Sensitivity (100% to 150%) is for a stick that doesn't reach all the way: at 115%,
 87% of the way counts as all of it. Stick as D-Pad presses at half of the stick's own travel at any setting.
 
+## Keyboards
+
+With Keyboard or Keyboard (Japanese) as a player's controller, the PC's keyboard is the Saturn's, and L3
+on the first pad opens one on the screen (On-Screen Keyboard). Each stick moves over its half and L2 and
+R2 type; the D-pad with A, or touching the keys, works too. X deletes, Start is Enter, Y holds a key such
+as Shift, and L and R change the page. Without sticks, set Two-Thumb Typing to Buttons: the D-pad and
+A B X Y each move over a half, and L and R type.
+
 ## Modes
 
 The core's Mode option, Fast by default (it takes effect on the next start; `SATRUN_MODE` for

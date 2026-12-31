@@ -15,6 +15,8 @@ void controlsCallbacks(retro_environment_t environment, retro_input_poll_t poll,
 void controlsSetDevice(unsigned port, unsigned device);
 // The devices and the input options (on loading, and when the options change).
 void controlsApply(void);
+// The on-screen keyboard's frame, once each before controlsRead: pad 1's L3 opens it while a keyboard is connected.
+void controlsKeyboard(void);
 // The controllers read and given to the SMPC.
 void controlsRead(void);
 

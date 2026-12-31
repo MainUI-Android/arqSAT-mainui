@@ -1148,6 +1148,7 @@ static INLINE void DSPStep(const unsigned step)
 
 #if defined(__aarch64__)
 #include "a64emit.h"
+#include "codemem.h"
 
 // The program compiled for AArch64: a sample's steps as straight code, the fields of each step
 // constants. A step's pending memory access is known from the steps before it, so the code is for
@@ -1375,6 +1376,7 @@ static void DSPCompile(void)
 	}
 	DspEntryRead = rp;
 	DspEntryWrite = wp;
+	codeMemWrite();
 	struct A64 em = { .p = DspCode, .end = DspCode + SIZE / 4 };
 	struct A64* const e = &em;
 	// (The arguments: the DSP, the sound RAM, MDEC_CT, the ring buffer's mask and start, EXTS.)
@@ -1413,7 +1415,8 @@ static void DSPCompile(void)
 	a64_ldp_x_post(e, DSMAX, DSMIN, SP, 32);
 	a64_ret(e);
 	DspCodeOk = !em.full && rp == DspEntryRead && wp == DspEntryWrite;
-	__builtin___clear_cache((char*) DspCode, (char*) em.p);
+	codeMemRun();
+	codeMemFlush((char*) DspCode, (char*) em.p);
 }
 #endif
 
@@ -1861,7 +1864,7 @@ static void RunSoundTo(const int64_t until)
 // frame starts, and when the SH-2s write its enable) they run here in Fast, while in Turbo the thread goes
 // on and the main CPU sees the interrupt a little late (SndLate).
 
-enum { SND_RING = 4096, SND_WAKE = 32, SND_LINES = 64, SND_LAG = 48, SND_SPINS = 4000 };
+enum { SND_RING = 4096, SND_WAKE = 32, SND_LINES = 64, SND_LAG = 48, SND_SPINS = 4000, SND_HELP = 4 };
 static struct {
 	int64_t until;  // run until (size 0), or
 	uint32_t a;     // write v (size bytes) at a
@@ -1870,6 +1873,8 @@ static struct {
 } SndRing[SND_RING];
 static atomic_uint_least32_t SndPub, SndDone;
 static atomic_bool SndSleeping, SndQuit;
+static atomic_bool SndBusy;  // a thread is running steps: either may, one at a time
+static atomic_bool SndWant;  // the emulation is about to
 static pthread_t SndThread;
 static pthread_mutex_t SndLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t SndCond = PTHREAD_COND_INITIALIZER;
@@ -1903,6 +1908,15 @@ static void SndRun(const uint32_t at)
 	atomic_store_explicit(&SndDone, at + 1, memory_order_release);
 }
 
+static bool SndClaim(void)
+{
+	if (atomic_load_explicit(&SndBusy, memory_order_relaxed) || atomic_exchange_explicit(&SndBusy, true, memory_order_acquire)) {
+		return false;
+	}
+	spinPause();  // (ARM: instructions the other thread wrote are fetched anew from here.)
+	return true;
+}
+
 static void* SndEntry(void* arg)
 {
 	(void) arg;
@@ -1927,7 +1941,16 @@ static void* SndEntry(void* arg)
 			}
 			continue;
 		}
-		SndRun(done);
+		if (atomic_load_explicit(&SndWant, memory_order_relaxed) || !SndClaim()) {
+			spinPause();
+			continue;
+		}
+		// (The emulation may have run it since.)
+		const uint32_t at = atomic_load_explicit(&SndDone, memory_order_relaxed);
+		if (at != atomic_load_explicit(&SndPub, memory_order_acquire)) {
+			SndRun(at);
+		}
+		atomic_store_explicit(&SndBusy, false, memory_order_release);
 	}
 }
 
@@ -1938,20 +1961,27 @@ static void SndWake(void)
 	pthread_mutex_unlock(&SndLock);
 }
 
-// The thread asleep: what it was handed is run here, sooner than it would be up. (With its lock held it can't
-// wake, and once up it looks at SndDone again.)
+// The emulation, with something to wait for: it runs all the thread was handed itself, once the thread is through with
+// its step. That's sooner when the thread sleeps or is far behind, on a slower core of the machine's say. The steps
+// and their order are the same.
 static void SndRunHere(void)
 {
-	pthread_mutex_lock(&SndLock);
-	if (atomic_load_explicit(&SndSleeping, memory_order_relaxed)) {
-		const uint32_t pub = atomic_load_explicit(&SndPub, memory_order_relaxed);
-		SndIsWorker = true;
-		for (uint32_t at = atomic_load_explicit(&SndDone, memory_order_relaxed); at != pub; at++) {
-			SndRun(at);
+	atomic_store_explicit(&SndWant, true, memory_order_relaxed);
+	for (unsigned spins = 0; !SndClaim(); ) {
+		if (++spins > 4000) {
+			sched_yield();
+		} else {
+			spinPause();
 		}
-		SndIsWorker = false;
 	}
-	pthread_mutex_unlock(&SndLock);
+	const uint32_t pub = atomic_load_explicit(&SndPub, memory_order_relaxed);
+	SndIsWorker = true;
+	for (uint32_t at = atomic_load_explicit(&SndDone, memory_order_relaxed); at != pub; at++) {
+		SndRun(at);
+	}
+	SndIsWorker = false;
+	atomic_store_explicit(&SndBusy, false, memory_order_release);
+	atomic_store_explicit(&SndWant, false, memory_order_relaxed);
 }
 
 // Waits until the thread has run all it was handed. True when there was something to wait for.
@@ -1962,7 +1992,7 @@ static bool SndWait(void)
 	}
 	unsigned spins = 0;
 	while (atomic_load_explicit(&SndDone, memory_order_acquire) != atomic_load_explicit(&SndPub, memory_order_relaxed)) {
-		if (atomic_load_explicit(&SndSleeping, memory_order_seq_cst)) {
+		if (atomic_load_explicit(&SndSleeping, memory_order_seq_cst) || atomic_load_explicit(&SndPub, memory_order_relaxed) - atomic_load_explicit(&SndDone, memory_order_acquire) >= SND_HELP) {
 			SndRunHere();
 		} else if (++spins > 4000) {
 			sched_yield();
@@ -2159,12 +2189,7 @@ sscpu_timestamp_t SOUND_Update(sscpu_timestamp_t timestamp)
 	if (SndLate && SndStep - SndSeen > SND_LAG) {
 		const unsigned seen = SndSeen++ % SND_LINES;
 		if ((int32_t) (atomic_load_explicit(&SndDone, memory_order_acquire) - SndAt[seen]) < 0) {
-			if (atomic_load_explicit(&SndSleeping, memory_order_seq_cst)) {
-				SndWake();
-			}
-			while ((int32_t) (atomic_load_explicit(&SndDone, memory_order_acquire) - SndAt[seen]) < 0) {
-				sched_yield();
-			}
+			SndRunHere();
 		}
 		SCU_SetInt(SCU_INT_SCSP, SndLines[seen]);
 	}

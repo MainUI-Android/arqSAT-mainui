@@ -19,7 +19,9 @@
 
 #include <pthread.h>
 #include <sched.h>
+#ifndef __APPLE__
 #include <semaphore.h>
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 #if defined(__aarch64__)
@@ -27,6 +29,17 @@
 #endif
 #include <stdio.h>
 #include <time.h>
+
+#ifdef __APPLE__
+// macOS has no unnamed POSIX semaphores (sem_init fails there): libdispatch's, under the same names.
+#include <dispatch/dispatch.h>
+typedef dispatch_semaphore_t sem_t;
+#define sem_init(s, shared, value) (*(s) = dispatch_semaphore_create(value))
+#define sem_post(s) dispatch_semaphore_signal(*(s))
+#define sem_wait(s) dispatch_semaphore_wait(*(s), DISPATCH_TIME_FOREVER)
+#define sem_timedwait(s, until) dispatch_semaphore_wait(*(s), dispatch_walltime(until, 0))
+#define sem_destroy(s) dispatch_release(*(s))
+#endif
 
 #include "cores.h"
 

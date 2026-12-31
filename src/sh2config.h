@@ -48,6 +48,8 @@ extern uint16_t WorkRAMH[0x80000];
 // The BIOS's variables, 0x06000300-0x060003FF (the page, by 256 bytes), which each CPU reads through
 // its own cache even in Fast.
 #define SH2_RAM_CACHED_PAGE 3
+// A CPU's write to the recompiler's RAM is a store and nothing else (but over code), on the SDRAM's bus.
+#define SH2_JIT_RAM_STORES
 // The SCU's DMA registers, which both CPUs program: in turns, a master write there lands only once
 // the slave has caught up to it.
 #define SH2_SYNC_WRITE(A) (((A) & 0x07FFFF80) == 0x05FE0000)

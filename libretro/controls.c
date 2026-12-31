@@ -10,6 +10,7 @@
 
 #include "controls.h"
 #include "options.h"
+#include "osk.h"
 #include "periph.h"
 #include "stv.h"
 #include "vdp2_render.h"
@@ -69,7 +70,7 @@ static void describe(retro_environment_t cb)
 		{ RETRO_DEVICE_ID_JOYPAD_Y, "X" }, { RETRO_DEVICE_ID_JOYPAD_X, "Y" }, { RETRO_DEVICE_ID_JOYPAD_L, "Z" },
 		{ RETRO_DEVICE_ID_JOYPAD_L2, "L" }, { RETRO_DEVICE_ID_JOYPAD_R2, "R" }, { RETRO_DEVICE_ID_JOYPAD_START, "Start" },
 		{ RETRO_DEVICE_ID_JOYPAD_SELECT, "Select (3D Control Pad: Analog / Digital; ST-V: Coin)" },
-		{ RETRO_DEVICE_ID_JOYPAD_L3, "L3 (ST-V: Test)" },
+		{ RETRO_DEVICE_ID_JOYPAD_L3, "L3 (With a Keyboard: On-Screen Keyboard; ST-V: Test)" },
 		{ RETRO_DEVICE_ID_JOYPAD_R3, "R3 (Mission Stick: Hold Throttle; ST-V: Service)" },
 	};
 	enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
@@ -133,6 +134,72 @@ static enum PeriphType typeOf(unsigned d)
 	}
 }
 
+// The Japanese keyboard's own keys and those round the typing ones (it has no number pad).
+static const struct OskKey jpOwn[] = {
+	{ "SHIFT\n\1", 0, 0, 4, OSK_PC, RETROK_LSHIFT }, { "KANA", 0, 4, 4, OSK_PC, RETROK_MENU },
+	{ "RO\n_", 0, 8, 3, OSK_PC, RETROK_OEM_102 }, { "YEN\n|", 0, 11, 3, OSK_PC, RETROK_F13 },
+	{ "HENKAN", 1, 0, 7, OSK_PC, RETROK_RSUPER }, { "MUHENKAN", 1, 7, 7, OSK_PC, RETROK_LSUPER },
+	{ "HOME", 2, 0, 5, OSK_PC, RETROK_HOME }, { "PGUP", 2, 5, 5, OSK_PC, RETROK_PAGEUP }, { "PRT", 2, 10, 4, OSK_PC, RETROK_PRINT },
+	{ "END", 3, 0, 5, OSK_PC, RETROK_END }, { "PGDN", 3, 5, 5, OSK_PC, RETROK_PAGEDOWN }, { "PAUSE", 3, 10, 4, OSK_PC, RETROK_PAUSE },
+};
+static const struct OskPage jpPage = { "JAPANESE KEYS", jpOwn, sizeof(jpOwn) / sizeof(*jpOwn), NULL, NULL };
+
+// Its typing keys are where a US keyboard's are, but some type other signs (osk.h has the labels' form).
+static const struct { unsigned key; const char* label; } jpSigns[] = {
+	{ RETROK_BACKQUOTE, "H/Z" }, { RETROK_2, "2\n\"" }, { RETROK_6, "6\n&" }, { RETROK_7, "7\n'" }, { RETROK_8, "8\n(" },
+	{ RETROK_9, "9\n)" }, { RETROK_0, "0" }, { RETROK_MINUS, "-\n=" }, { RETROK_EQUALS, "\3\n\4" }, { RETROK_LEFTBRACKET, "@\n`" },
+	{ RETROK_RIGHTBRACKET, "[\n\5" }, { RETROK_BACKSLASH, "]\n\6" }, { RETROK_SEMICOLON, ";\n+" }, { RETROK_QUOTE, ":\n*" },
+};
+static struct OskKey jpTyping[96];
+static struct OskPage jpKeyboard;
+
+static void jpLabels(void)
+{
+	jpKeyboard = oskPcKeyboard;
+	jpKeyboard.keys = jpTyping;
+	jpKeyboard.count = oskPcKeyboard.count < 96 ? oskPcKeyboard.count : 96;
+	for (unsigned i = 0; i < jpKeyboard.count; i++) {
+		jpTyping[i] = oskPcKeyboard.keys[i];
+		for (unsigned j = 0; j < sizeof(jpSigns) / sizeof(*jpSigns); j++) {
+			if (jpTyping[i].code == jpSigns[j].key) {
+				jpTyping[i].label = jpSigns[j].label;
+			}
+		}
+	}
+}
+
+static bool oskWanted = true;
+static int oskPort = -1;  // the keyboard it types on: the first player's that has one
+
+// On changes of the devices, taps and options.
+static void oskPages(void)
+{
+	static const struct OskPage* const us[] = { &oskPcKeyboard, &oskPcNumbers };
+	static const struct OskPage* const jp[] = { &jpKeyboard, &jpPage };
+	const unsigned players = (tap[0] ? 6 : 1) + (tap[1] ? 6 : 1);
+	oskPort = -1;
+	for (unsigned port = 0; port < players && oskWanted && !stvGame && oskPort < 0; port++) {
+		const enum PeriphType type = typeOf(device[port]);
+		if (type == PERIPH_KEYBOARD || type == PERIPH_JPKEYBOARD) {
+			oskPort = (int) port;
+		}
+	}
+	jpLabels();
+	oskUse(oskPort < 0 ? NULL : typeOf(device[oskPort]) == PERIPH_JPKEYBOARD ? jp : us, oskPort < 0 ? 0 : 2);
+}
+
+void controlsKeyboard(void)
+{
+	if (oskHas()) {
+		oskUpdate(oskButtons(state_cb, 0, state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3) != 0));
+	}
+}
+
+static bool keyDown(unsigned port, unsigned key)
+{
+	return state_cb(port, RETRO_DEVICE_KEYBOARD, 0, key) || ((int) port == oskPort && oskHeld(OSK_PC, key));
+}
+
 void controlsSetDevice(unsigned port, unsigned d)
 {
 	if (port >= PLAYERS) {
@@ -144,6 +211,7 @@ void controlsSetDevice(unsigned port, unsigned d)
 	device[port] = d;
 	SMPC_SetInput(port, typeOf(d));
 	SMPC_SetCrosshairsColor(port, crosshair ? crosshairColour[port] : ~0u);
+	oskPages();
 }
 
 void controlsApply(void)
@@ -174,18 +242,21 @@ void controlsApply(void)
 		SMPC_SetInput(port, typeOf(device[port]));
 		SMPC_SetCrosshairsColor(port, crosshair ? crosshairColour[port] : ~0u);
 	}
+	oskWanted = !optionIs(environ_cb, "arq_sat_osk", "Off");
+	oskPadThumbs(optionIs(environ_cb, "arq_sat_osk_thumbs", "Buttons"));
+	oskPages();
 }
 
 static bool button(unsigned port, unsigned id)
 {
-	return state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
+	return !(port == 0 && oskTakesPad()) && state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 }
 
 // A stick's axis (-32767..32767, the deadzone taken out and the rest up to fullTravel stretched over the
 // range). Analog Sensitivity moves only the far end, so the deadzone stays where it's set.
 static int axis(unsigned port, unsigned index, unsigned id)
 {
-	int v = state_cb(port, RETRO_DEVICE_ANALOG, index, id);
+	int v = port == 0 && oskTakesPad() ? 0 : state_cb(port, RETRO_DEVICE_ANALOG, index, id);
 	const int mag = abs(v);
 	if (mag <= deadzone) {
 		return 0;
@@ -197,7 +268,7 @@ static int axis(unsigned port, unsigned index, unsigned id)
 // An analog trigger (0..65535), or the button's.
 static int trigger(unsigned port, unsigned id)
 {
-	int v = state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, id);
+	int v = port == 0 && oskTakesPad() ? 0 : state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, id);
 	if (!v) {
 		v = button(port, id) ? 32767 : 0;
 	}
@@ -208,7 +279,7 @@ static int trigger(unsigned port, unsigned id)
 // off or stick isn't its stick.
 static unsigned stickDpad(unsigned port, int stick)
 {
-	if (stick < 0 || stick != dpadStick) {
+	if (stick < 0 || stick != dpadStick || (port == 0 && oskTakesPad())) {
 		return 0;
 	}
 	const int x = state_cb(port, RETRO_DEVICE_ANALOG, stick, RETRO_DEVICE_ID_ANALOG_X);
@@ -301,8 +372,8 @@ static void readGun(unsigned port, uint8_t* data)
 	if (gunTouch) {
 		x = state_cb(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X);
 		y = state_cb(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y);
-		shoot = state_cb(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED) != 0;
-		off = x == 0 && y == 0;
+		shoot = state_cb(port, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED) != 0 && !oskOpen();
+		off = (x == 0 && y == 0) || oskOpen();  // (The keyboard's touches then.)
 		start = button(port, RETRO_DEVICE_ID_JOYPAD_START);
 		reload = false;
 	} else {
@@ -430,12 +501,12 @@ static void readPlayer(unsigned port, uint8_t* data)
 	case PERIPH_JPKEYBOARD: {
 		const bool jp = typeOf(device[port]) == PERIPH_JPKEYBOARD;
 		for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
-			if ((!jp || !numpad(keys[i].code)) && state_cb(port, RETRO_DEVICE_KEYBOARD, 0, keys[i].key)) {
+			if ((!jp || !numpad(keys[i].code)) && keyDown(port, keys[i].key)) {
 				data[keys[i].code >> 3] |= 1 << (keys[i].code & 7);
 			}
 		}
 		for (size_t i = 0; jp && i < sizeof(jpKeys) / sizeof(*jpKeys); i++) {
-			if (state_cb(port, RETRO_DEVICE_KEYBOARD, 0, jpKeys[i].key)) {
+			if (keyDown(port, jpKeys[i].key)) {
 				data[jpKeys[i].code >> 3] |= 1 << (jpKeys[i].code & 7);
 			}
 		}

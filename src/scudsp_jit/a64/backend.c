@@ -8,6 +8,7 @@
 #if DSPJIT_A64
 
 #include "a64emit.h"
+#include "codemem.h"
 
 enum { CODE_SIZE = 1 << 20, MAX_LEN = 64 };
 
@@ -377,7 +378,7 @@ static void slotThen(unsigned a, unsigned target, bool dyn)
 	}
 }
 
-void* backendDspCompile(unsigned a0)
+static void* compileBlock(unsigned a0)
 {
 	a64ins* start = E.p;
 	unsigned a = a0;
@@ -430,8 +431,16 @@ void* backendDspCompile(unsigned a0)
 	if (E.full) {
 		return NULL;
 	}
-	__builtin___clear_cache((char*) start, (char*) E.p);
+	codeMemFlush((char*) start, (char*) E.p);
 	return start;
+}
+
+void* backendDspCompile(unsigned a0)
+{
+	codeMemWrite();
+	void* const code = compileBlock(a0);
+	codeMemRun();
+	return code;
 }
 
 static void emitCommon(void)
@@ -485,7 +494,7 @@ static void emitCommon(void)
 	a64_ret(&E);
 
 	Blocks = E.p;
-	__builtin___clear_cache((char*) Code, (char*) E.p);
+	codeMemFlush((char*) Code, (char*) E.p);
 }
 
 bool backendDspInit(void)
@@ -494,7 +503,9 @@ bool backendDspInit(void)
 	if (!Code) {
 		return false;
 	}
+	codeMemWrite();
 	emitCommon();
+	codeMemRun();
 	return true;
 }
 

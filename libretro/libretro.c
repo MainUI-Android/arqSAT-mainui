@@ -25,6 +25,7 @@
 #include "files.h"
 #include "libretro.h"
 #include "options.h"
+#include "osk.h"
 #include "vdp1_gl.h"
 #include "gfx-gl.h"
 #include "gfx-vulkan.h"
@@ -291,6 +292,14 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", CHOICES({ "Light Gun", NULL }, { "Touchscreen", NULL }), "Light Gun" },
 	{ "arq_sat_crosshair", "Gun Crosshair", NULL, "A crosshair where each gun points, in its player's colour. Software renderer.",
 		NULL, "input", CHOICES({ "On", NULL }, { "Off", NULL }), "On" },
+	{ "arq_sat_osk", "On-Screen Keyboard", NULL,
+		"With a keyboard as a player's controller, L3 opens one on the screen, typed on with the sticks, L2 and R2, the "
+		"D-pad and A, or by touch.",
+		NULL, "input", CHOICES({ "On", NULL }, { "Off", NULL }), "On" },
+	{ "arq_sat_osk_thumbs", "Two-Thumb Typing", NULL,
+		"How two thumbs type on the on-screen keyboard. Sticks: each moves over its half, L2 and R2 press. Buttons: the "
+		"D-pad moves over the left half, A B X Y over the right one, L and R press.",
+		NULL, "input", CHOICES({ "Sticks", NULL }, { "Buttons", NULL }), "Sticks" },
 	{ "arq_sat_midframe_input", "Mid-frame Input", NULL,
 		"On reads the controllers again in each frame's vertical blank, as Mednafen does: a little less lag in some games.",
 		NULL, "input", CHOICES({ "Off", NULL }, { "On", NULL }), "Off" },
@@ -783,6 +792,13 @@ static void aheadWait(void)
 		pthread_cond_wait(&aheadDone, &aheadLock);
 	}
 	pthread_mutex_unlock(&aheadLock);
+}
+
+// The on-screen keyboard over a picture of its own (opacity: how much of it the keys hide): the first row it's on.
+static int keyboardDrawn(uint32_t* p, int w, int h, unsigned opacity)
+{
+	oskOpacity(opacity);
+	return (int) oskDraw32(p, w, w, h);
 }
 
 // The rows of the last field drawn, which an interlaced picture shows between the next one's: where they are,
@@ -1585,6 +1601,7 @@ void retro_unload_game(void)
 	archiveClose(archive);
 	archive = NULL;
 	stvUnload();
+	oskUse(NULL, 0);
 	loaded = false;
 }
 
@@ -1831,7 +1848,16 @@ static void aheadStop(void)
 static void aheadShow(const struct Shown* s)
 {
 	geometryShown(s->w, s->h, s->scale, s->interlaced);
-	video_cb(s->picture, s->w, s->h, s->pitch);
+	if (oskOpen()) {
+		// (On a copy: the next picture may take rows from this one.)
+		for (int y = 0; y < s->h; y++) {
+			memcpy(out + (size_t) y * s->w, (const uint8_t*) s->picture + (size_t) y * s->pitch, s->w * sizeof(uint32_t));
+		}
+		keyboardDrawn(out, s->w, s->h, 75);
+		video_cb(out, s->w, s->h, s->w * sizeof(uint32_t));
+	} else {
+		video_cb(s->picture, s->w, s->h, s->pitch);
+	}
 	if (s->soundFrames > 0) {
 		audio_batch_cb(s->sound, s->soundFrames);
 	}
@@ -1875,6 +1901,7 @@ void retro_run(void)
 		applyInputOptions();
 	}
 	input_poll_cb();
+	controlsKeyboard();
 	controlsRead();
 	if (aheadOn() && aheadReady()) {
 		savesWatched();
@@ -1905,9 +1932,12 @@ void retro_run(void)
 	geometryShown(w, h, scale, f.interlaced);
 	// Into the frontend's picture: the lines mixed on the CPU first, then the GPU's lines over them.
 	GfxTexture* const target = hw.context_type != RETRO_HW_CONTEXT_NONE ? pictureTarget(w, h) : NULL;
-	const uint32_t* const asIs = target ? NULL : pictureAsIs(&f, w);
+	const uint32_t* const asIs = target || oskOpen() ? NULL : pictureAsIs(&f, w);
 	if (onCpu && !asIs) {
 		picture(&f, out, &w, &h, true);
+		if (!onGpu) {
+			keyboardDrawn(out, w, h, 75);
+		}
 	}
 	if (target && vdp1GlOn()) {
 		if (onCpu) {
@@ -1915,6 +1945,10 @@ void retro_run(void)
 		}
 		if (onGpu) {
 			vdp2GlCompose(comp, w, h, target, onCpu);
+			// (Over the GPU's lines, so nothing of them shows through.)
+			if (oskOpen()) {
+				vdp1GlShowOver(out, w, h, keyboardDrawn(out, w, h, 100), target);
+			}
 		}
 		pictureGiven(target);
 		video_cb(RETRO_HW_FRAME_BUFFER_VALID, w, h, 0);
@@ -1976,7 +2010,7 @@ size_t retro_serialize_size(void)
 	aheadWait();
 	struct StateMem sm = { NULL, 0, 0, false };
 	satStateAction(&sm, false);
-	return sm.pos + sizeof(struct FieldState);
+	return sm.pos + sizeof(struct FieldState) + OSK_STATE_SIZE;
 }
 
 bool retro_serialize(void* data, size_t size)
@@ -1991,6 +2025,9 @@ bool retro_serialize(void* data, size_t size)
 		int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
 		const bool kept = !environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) || context == RETRO_SAVESTATE_CONTEXT_NORMAL;
 		fieldSave((uint8_t*) data + sm.pos, kept, context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
+		if (size - sm.pos - sizeof(struct FieldState) >= OSK_STATE_SIZE) {
+			oskSave((uint8_t*) data + sm.pos + sizeof(struct FieldState));
+		}
 	}
 	return true;
 }
@@ -2004,7 +2041,10 @@ bool retro_unserialize(const void* data, size_t size)
 	}
 	backupPending = false;
 	VDP1_GpuSync();
-	fieldLoad(sm.data + sm.pos, sm.pos <= size ? size - sm.pos : 0);
+	const size_t rest = sm.pos <= size ? size - sm.pos : 0;
+	fieldLoad(sm.data + sm.pos, rest);
+	const bool keyboard = rest >= sizeof(struct FieldState) + OSK_STATE_SIZE;
+	oskLoad(keyboard ? sm.data + sm.pos + sizeof(struct FieldState) : NULL, keyboard ? OSK_STATE_SIZE : 0);
 	return true;
 }
 
