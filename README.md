@@ -58,7 +58,10 @@ With Keyboard or Keyboard (Japanese) as a player's controller, the PC's keyboard
 on the first pad opens one on the screen (On-Screen Keyboard). Each stick moves over its half and L2 and
 R2 type; the D-pad with A, or touching the keys, works too. X deletes, Start is Enter, Y holds a key such
 as Shift, and L and R change the page. Without sticks, set Two-Thumb Typing to Buttons: the D-pad and
-A B X Y each move over a half, and L and R type.
+A B X Y each move over a half, and L and R type. Keyboard Typing Buttons has L and R or L2 and R2 type
+whichever way it's used. Keyboard Opacity sets how much of the picture its keys hide (10% to 100%, 50%
+unless changed), and Keyboard Position whether it opens at the bottom or the top of the picture; R3, or
+the arrow in its corner, moves it to the other end.
 
 ## Modes
 

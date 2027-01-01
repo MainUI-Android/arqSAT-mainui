@@ -107,7 +107,10 @@ struct line_data {
 	struct line_vertex p[2];
 	uint16_t color;
 	int32_t ec_count;
-	TexFetchFn tffn;
+	union {
+		TexFetchFn tffn;
+		uint64_t tffnRoom;  // the struct is saved: laid out the same with 32-bit pointers
+	};
 	uint16_t CLUT[0x10];
 	uint32_t cb_or;
 	uint32_t tex_base;
@@ -123,6 +126,7 @@ struct prim_data {
 
 static uint8_t spr_w_shift_tab[8];
 static uint8_t gouraud_lut[0x40];
+_Static_assert(offsetof(struct line_data, tffn) == 40 && sizeof(struct line_data) == 88, "saved in the states");
 static struct line_data LineData;
 static struct line_inner_data LineInnerData;
 static struct prim_data PrimData;
@@ -889,14 +893,53 @@ static INLINE int32_t QuickPlotInside(struct QuickLine* q, const uint16_t* pix, 
 	return ret;
 }
 
+// The same in double interlace: twice as many lines, of which the frame buffer has every other one.
+static INLINE int32_t QuickPlotInterlaced(struct QuickLine* q, const uint16_t* pix, const uint8_t* clear, const int n)
+{
+	const struct line_inner_data* const lid = &LineInnerData;
+	const int32_t inc0 = sign_x_to_s32(11, lid->xy_inc[0]) + sign_x_to_s32(11, lid->xy_inc[0] >> 16) * 512;
+	const int32_t inc1 = sign_x_to_s32(11, lid->xy_inc[1]) + sign_x_to_s32(11, lid->xy_inc[1] >> 16) * 512;
+	const int32_t aa = sign_x_to_s32(11, lid->aa_xy_inc) + sign_x_to_s32(11, lid->aa_xy_inc >> 16) * 512;
+	const uint32_t error_inc = lid->error_inc, error_adj = lid->error_adj;
+	const int32_t error_cmp = lid->error_cmp;
+	const int32_t field = (FBCR & FBCR_DIL) ? 512 : 0;
+	uint16_t* const fb = FBDrawWhichPtr;
+	int32_t at = q->at;
+	uint32_t error = q->error;
+	int32_t ret = n;
+#define QUICK_PIXEL(place) \
+	{ \
+		const int32_t to = (place); \
+		if ((to & 512) == field && !(clear && clear[i])) { \
+			fb[((to >> 1) & 0x1FE00) | (to & 0x1FF)] = pix[i]; \
+		} \
+	}
+	for (int i = 0; i < n; i++) {
+		at += inc0;
+		error += error_inc;
+		if ((int32_t) error >= error_cmp) {
+			error += error_adj;
+			QUICK_PIXEL(at + aa);
+			ret++;
+			at += inc1;
+		}
+		QUICK_PIXEL(at);
+	}
+#undef QUICK_PIXEL
+	q->error = error;
+	q->at = at;
+	return ret;
+}
+
 // n steps of any other: until it leaves the clip having been inside (*done).
-static INLINE int32_t QuickPlotClipped(struct QuickLine* q, const uint16_t* pix, const uint8_t* clear, const int n, const bool user, bool* done)
+static INLINE int32_t QuickPlotClipped(struct QuickLine* q, const uint16_t* pix, const uint8_t* clear, const int n, const bool user, const bool die, bool* done)
 {
 	const struct line_inner_data* const lid = &LineInnerData;
 	const uint32_t clipo = ((SysClipY & 0x3FF) << 16) | (SysClipX & 0x3FF);
 	const uint32_t uclipo0 = ((UserClipY0 & 0x3FF) << 16) | (UserClipX0 & 0x3FF);
 	const uint32_t uclipo1 = ((UserClipY1 & 0x3FF) << 16) | (UserClipX1 & 0x3FF);
 	uint16_t* const fb = FBDrawWhichPtr;
+	const uint32_t field = (FBCR & FBCR_DIL) ? 0x10000 : 0;
 	const uint32_t inc0 = lid->xy_inc[0], inc1 = lid->xy_inc[1], aa = lid->aa_xy_inc;
 	const uint32_t error_inc = lid->error_inc, error_adj = lid->error_adj;
 	const int32_t error_cmp = lid->error_cmp;
@@ -916,8 +959,8 @@ static INLINE int32_t QuickPlotClipped(struct QuickLine* q, const uint16_t* pix,
 			out |= (clipo - at) & 0x80008000; \
 		} \
 		ret++; \
-		if (!out && !(clear && clear[i])) { \
-			fb[((at >> 7) & 0x1FE00) | (at & 0x1FF)] = pix[i]; \
+		if (!out && !(clear && clear[i]) && (!die || (at & 0x10000) == field)) { \
+			fb[((at >> (die ? 8 : 7)) & 0x1FE00) | (at & 0x1FF)] = pix[i]; \
 		} \
 	}
 	for (int i = 0; i < n; i++) {
@@ -940,7 +983,7 @@ static INLINE int32_t QuickPlotClipped(struct QuickLine* q, const uint16_t* pix,
 // Whether a primitive's lines may be drawn here (opaque: an untextured one's pixels are).
 static bool QuickMode(const uint16_t mode, const bool textured, const bool opaque)
 {
-	return !(FBCR & FBCR_DIE) && !(TVMR & TVMR_8BPP) && !(mode & 0x8101) && (mode & 0x600) != 0x600 && (textured || opaque);
+	return !(TVMR & TVMR_8BPP) && !(mode & 0x8101) && (mode & 0x600) != 0x600 && (textured || opaque);
 }
 
 // Gouraud shading n steps on.
@@ -959,7 +1002,7 @@ static INLINE void QuickShadeOver(struct Gouraud* g, const int32_t n)
 static int32_t QuickLineDraw(const uint16_t mode, const bool textured, bool* suspended)
 {
 	const struct line_inner_data* const lid = &LineInnerData;
-	const bool gouraud = mode & 0x4, user = mode & 0x400, ECD = mode & 0x80, SPD = mode & 0x40;
+	const bool gouraud = mode & 0x4, user = mode & 0x400, ECD = mode & 0x80, SPD = mode & 0x40, die = FBCR & FBCR_DIE;
 	const int32_t longer = -((int32_t) lid->error_adj >> (32 - 13)) / 2, shorter = ((int32_t) lid->error_inc >> (32 - 13)) / 2;
 	// (4096 reads as 0 here, with an error that isn't.)
 	if (longer < 0 || longer >= 2047 || shorter < 0 || (!longer && (lid->error || lid->error_inc))) {
@@ -970,7 +1013,7 @@ static int32_t QuickLineDraw(const uint16_t mode, const bool textured, bool* sus
 	const int32_t x0 = first & 0x7FF, y0 = first >> 16, x1 = lid->term_xy & 0x7FF, y1 = lid->term_xy >> 16;
 	const bool wide = lid->xy_inc[0] & 0x7FF;
 	const int32_t dx = wide ? longer : shorter, dy = wide ? shorter : longer;
-	int32_t left = 0, top = 0, right = MIN(SysClipX & 0x3FF, 511), bottom = MIN(SysClipY & 0x3FF, 255);
+	int32_t left = 0, top = 0, right = MIN(SysClipX & 0x3FF, 511), bottom = MIN(SysClipY & 0x3FF, die ? 511 : 255);
 	if (user) {
 		left = UserClipX0 & 0x3FF;
 		top = UserClipY0 & 0x3FF;
@@ -984,6 +1027,9 @@ static int32_t QuickLineDraw(const uint16_t mode, const bool textured, bool* sus
 	}
 	if (inside && longer + shorter >= 2 * QUICK_MOST) {
 		return -1;
+	}
+	if (die && inside && !shorter && wide && (y0 & 1) != (bool) (FBCR & FBCR_DIL) && lid->error_inc == 0 && (int32_t) lid->error < lid->error_cmp && (!textured || ECD)) {
+		return longer + 1;  // (A level one on a line of the other field: nothing of it is drawn.)
 	}
 	if (inside) {
 		q.at = y0 * 512 + x0 - (sign_x_to_s32(11, lid->xy_inc[0]) + sign_x_to_s32(11, lid->xy_inc[0] >> 16) * 512);
@@ -1103,15 +1149,21 @@ static int32_t QuickLineDraw(const uint16_t mode, const bool textured, bool* sus
 		}
 		const uint8_t* const see = cleared ? cleared + at : NULL;
 		if (within) {
-			ret += see ? QuickPlotInside(&q, pix + at, see, n) : QuickPlotInside(&q, pix + at, NULL, n);
+			if (die) {
+				ret += see ? QuickPlotInterlaced(&q, pix + at, see, n) : QuickPlotInterlaced(&q, pix + at, NULL, n);
+			} else {
+				ret += see ? QuickPlotInside(&q, pix + at, see, n) : QuickPlotInside(&q, pix + at, NULL, n);
+			}
 			if (!inside) {
 				q.xy = (q.at & 0x1FF) | ((uint32_t) (q.at >> 9) << 16);
 				q.drawn_ac = false;
 			}
+		} else if (die) {
+			ret += QuickPlotClipped(&q, pix + at, see, n, user, true, &done);
 		} else if (user) {
-			ret += QuickPlotClipped(&q, pix + at, see, n, true, &done);
+			ret += QuickPlotClipped(&q, pix + at, see, n, true, false, &done);
 		} else {
-			ret += QuickPlotClipped(&q, pix + at, see, n, false, &done);
+			ret += QuickPlotClipped(&q, pix + at, see, n, false, false, &done);
 		}
 	}
 	if (rest && !done && q.drawn_ac) {
@@ -2679,8 +2731,8 @@ sscpu_timestamp_t VDP1_Update(sscpu_timestamp_t timestamp)
 		SS_DBG(SS_DBG_WARNING | SS_DBG_VDP1, "[VDP1] [BUG] timestamp(%d) < lastts(%d)\n", timestamp, lastts);
 		timestamp = lastts;
 	}
-	int32_t cycles = timestamp - lastts;
-	lastts = timestamp;
+	int32_t cycles = satToChip(timestamp - lastts);
+	lastts = timestamp - satChipRest(timestamp - lastts);
 
 	CycleCounter += cycles;
 	if (CycleCounter > VDP1_UpdateTimingGran) {
@@ -2691,7 +2743,7 @@ sscpu_timestamp_t VDP1_Update(sscpu_timestamp_t timestamp)
 	} else if (DrawingActive) {
 		DoDrawing();
 	}
-	return timestamp + (DrawingActive ? MAX(VDP1_UpdateTimingGran, 0 - CycleCounter) : VDP1_IdleTimingGran);
+	return timestamp + satFromChip(DrawingActive ? MAX(VDP1_UpdateTimingGran, 0 - CycleCounter) : VDP1_IdleTimingGran);
 }
 
 // The minimum x amount of the draw-clear is 2 (16-bit units) for normal and 8 bpp, 8 for rotation;
@@ -2738,9 +2790,81 @@ static void GpuErase(const int which, const uint32_t x0, const uint32_t x1, cons
 	}
 }
 
+// What goes with the scaled frame buffers a state's saving set aside.
+static struct {
+	bool erasePending, stuck;
+	int eraseWhich, eraseRect[4];
+	uint16_t eraseWord;
+} GpuAside[VDP1_GL_ASIDE];
+
+// Whether the GPU's frame buffers have something that the software's don't: a higher scale, or in Turbo
+// everything drawn (GpuSkips()).
+static bool GpuAhead(void)
+{
+	return GpuDraws() && (vdp1GlScale() > 1 || GpuSkips());
+}
+
+// Around the saving of a state that may be loaded much later: where only the GPU draws (Turbo), the state gets
+// its frame buffers, and the software's come back after. It waits for the GPU, so it's not for a state each frame.
+static uint16_t FbKept[2][0x20000];
+static bool FbSwapped;
+
+void VDP1_GpuSaveBegin(void)
+{
+	if (!GpuDraws() || !GpuSkips()) {
+		return;
+	}
+	V1Wait();
+	memcpy(FbKept, FB, sizeof(FB));
+	FbSwapped = true;
+	for (int which = 0; which < 2; which++) {
+		if (!vdp1GlRead(which, FB[which])) {
+			memcpy(FB[which], FbKept[which], sizeof(FB[which]));
+			continue;
+		}
+		// (An erase the GPU's copy is yet to get is the software's already.)
+		if (GpuErasePending && which == GpuEraseWhich && EraseYCounter != ~0U) {
+			for (uint32_t y = (uint32_t) GpuEraseRect[1]; y <= (uint32_t) GpuEraseRect[3] && y < EraseYCounter; y++) {
+				uint16_t* const row = &FB[which][(y & 0xFF) << 9];
+				uint32_t x = (uint32_t) GpuEraseRect[0];
+				do {
+					row[x & 0x1FF] = row[(x + 1) & 0x1FF] = GpuEraseWord;
+					x += 2;
+				} while (x < (uint32_t) GpuEraseRect[2]);
+			}
+		}
+	}
+}
+
+void VDP1_GpuSaveEnd(void)
+{
+	if (FbSwapped) {
+		memcpy(FB, FbKept, sizeof(FB));
+		FbSwapped = false;
+	}
+}
+
+// The state with this key (stateKey()) was saved. It has the software's frame buffers only, so the GPU's are
+// set aside, for run-ahead and the like, which load it again soon.
+void VDP1_GpuSaved(uint64_t key)
+{
+	if (!GpuAhead()) {
+		return;
+	}
+	V1Wait();
+	const int at = vdp1GlSetAside(key);
+	if (at >= 0) {
+		GpuAside[at].erasePending = GpuErasePending;
+		GpuAside[at].stuck = GpuStuck;
+		GpuAside[at].eraseWhich = GpuEraseWhich;
+		memcpy(GpuAside[at].eraseRect, GpuEraseRect, sizeof(GpuEraseRect));
+		GpuAside[at].eraseWord = GpuEraseWord;
+	}
+}
+
 // The GPU's frame buffers made the software's (a GL context current): at the start, and after a state
-// is loaded.
-void VDP1_GpuSync(void)
+// is loaded (those set aside when it was saved, if they're still kept: key is the state's, 0 for none).
+void VDP1_GpuSync(uint64_t key)
 {
 	V1Wait();
 	// (The VRAM may be another's now.)
@@ -2748,7 +2872,15 @@ void VDP1_GpuSync(void)
 	for (unsigned i = 0; i < 128; i++) {
 		VramWritten[i] = VramWrites;
 	}
-	if (vdp1GlOn()) {
+	const int at = key && GpuAhead() ? vdp1GlPutBack(key) : -1;
+	if (at >= 0) {
+		vdp1GlDisplay(!FBDrawWhich);
+		GpuErasePending = GpuAside[at].erasePending;
+		GpuStuck = GpuAside[at].stuck;
+		GpuEraseWhich = GpuAside[at].eraseWhich;
+		memcpy(GpuEraseRect, GpuAside[at].eraseRect, sizeof(GpuEraseRect));
+		GpuEraseWord = GpuAside[at].eraseWord;
+	} else if (vdp1GlOn()) {
 		vdp1GlUpload(0, FB[0]);
 		vdp1GlUpload(1, FB[1]);
 		vdp1GlDisplay(!FBDrawWhich);
@@ -2806,7 +2938,7 @@ void VDP1_SetHBVB(sscpu_timestamp_t event_timestamp, bool new_hb_status, bool ne
 			// The v-blank erase runs at once at the end of v-blank (Mednafen: not strictly
 			// accurate; side effects only with the debugger and reset).
 			if (FBVBEraseActive) {
-				int32_t count = event_timestamp - FBVBEraseLastTS;
+				int32_t count = satToChip(event_timestamp - FBVBEraseLastTS);
 				uint32_t y = EraseParams.y_start;
 				uint32_t x = EraseParams.x_start;
 				bool cut = false;
@@ -3011,7 +3143,7 @@ static INLINE void WriteReg(const unsigned which, const uint16_t value)
 			if (CycleCounter < 0) {
 				CycleCounter = 0;
 			}
-			nt = SH7095_mem_timestamp + VDP1_IdleTimingGran;
+			nt = SH7095_mem_timestamp + satFromChip(VDP1_IdleTimingGran);
 			SS_DBG(SS_DBG_WARNING | SS_DBG_VDP1, "[VDP1] Program forced termination of VDP1 drawing.\n");
 		}
 		break;
@@ -3187,8 +3319,8 @@ void VDP1_StateAction(struct StateMem* sm, bool load)
 	STATE_VAR(sm, load, InstantDrawSanityLimit);
 	STATE_VAR(sm, load, PrimData);
 	STATE_VAR(sm, load, LineInnerData);
-	LineData.tffn = NULL;  // A host address: kept out of the state, which stays the same on every run.
-	STATE_VAR(sm, load, LineData);
+	LineData.tffnRoom = 0;  // A host address: kept out of the state, which stays the same on every run.
+	stateWithPointer(sm, load, &LineData, sizeof(LineData), offsetof(struct line_data, tffn), 84);
 	LineData.tffn = tffn;
 	if (load) {
 		stateBool(&FBDrawWhich);

@@ -97,6 +97,8 @@ arqulators_spirv(arq_sat src/shaders/vdp1.vert src/shaders/vdp1.frag src/shaders
 arqulators_spirv(arq_sat src/shaders/vdp1points.frag DEFINES FETCH PREFIX fetch_)
 # vdp1.frag again as fine_vdp1.frag.h, also keeping what Gouraud shading's rounding took off
 arqulators_spirv(arq_sat src/shaders/vdp1.frag DEFINES FINE PREFIX fine_)
+# show.frag again as over_show.frag.h, for a picture that what's under it shows through
+arqulators_spirv(arq_sat src/shaders/show.frag DEFINES OVER PREFIX over_)
 # The lines' stepping and resolve again as wide_*, keeping each pixel's word with its winner in 64 bits
 # (Vulkan's 64-bit atomics, where the GPU has them)
 arqulators_spirv(arq_sat src/shaders/vdp1lines.comp src/shaders/vdp1resolve.frag DEFINES WIDE PREFIX wide_)
@@ -114,8 +116,10 @@ add_library(arq_sat_libretro SHARED libretro/libretro.c libretro/controls.c)
 target_link_libraries(arq_sat_libretro arq_sat arqulators-libretro)
 set_target_properties(arq_sat_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden LINKER_LANGUAGE ${ARQ_SAT_LINKER_LANGUAGE})
 if(APPLE)
-	# The libretro API is all the core exports
+	# The libretro API is all the core exports: a library's name it had as well could be taken from the frontend's copy
 	target_link_options(arq_sat_libretro PRIVATE -Wl,-exported_symbol,_retro_*)
+else()
+	target_link_options(arq_sat_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
 endif()
 
 # arq_sat, the standalone app: Arqulators' (arqulators/app) with the core linked in, named by app.cmake

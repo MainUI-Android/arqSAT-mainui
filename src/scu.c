@@ -76,11 +76,15 @@ struct DMALevelS {
 	uint32_t CurWriteAddr;
 	uint32_t CurByteCount;
 	uint64_t Buffer;
-	const struct DMAWriteTabS* WATable;
+	union {
+		const struct DMAWriteTabS* WATable;
+		uint64_t WATableRoom;  // the struct is saved: laid out the same with 32-bit pointers
+	};
 	int TableReadBus;  // BUS_*, or -1 for none; also the "current indirect" flag
 	uint32_t CurTableAddr;
 	bool FinalTransfer;
 };
+_Static_assert(offsetof(struct DMALevelS, WATable) == 64 && sizeof(struct DMALevelS) == 88, "saved in the states");
 static struct DMALevelS DMALevel[3];
 
 static sscpu_timestamp_t SCU_DMA_TimeCounter;
@@ -1439,8 +1443,8 @@ static bool DSP_RunJit(void)
 
 sscpu_timestamp_t SCU_UpdateDSP(sscpu_timestamp_t timestamp)
 {
-	int32_t cycles = timestamp - DSP.LastTS;
-	DSP.LastTS = timestamp;
+	int32_t cycles = satToChip(timestamp - DSP.LastTS);
+	DSP.LastTS = timestamp - satChipRest(timestamp - DSP.LastTS);
 	DSP.T0_Until += cycles;  // Overflow prevented in SCU_AdjustTS
 	DSP.CycleCounter += cycles;
 	if (DSP.CycleCounter > DSP_UpdateTimingGran) {
@@ -1460,7 +1464,7 @@ sscpu_timestamp_t SCU_UpdateDSP(sscpu_timestamp_t timestamp)
 		DSP.CycleCounter += DSP_EndCCSubVal;
 		return SS_EVENT_DISABLED_TS;
 	}
-	return timestamp + DSP_UpdateTimingGran;
+	return timestamp + satFromChip(DSP_UpdateTimingGran);
 }
 
 static void DSP_Reset(bool powering_up)
@@ -2137,9 +2141,9 @@ void SCU_StateAction(struct StateMem* sm, bool load)
 	struct DMALevelS levels[3];
 	memcpy(levels, DMALevel, sizeof(levels));
 	for (unsigned i = 0; i < 3; i++) {
-		levels[i].WATable = NULL;  // Saved above as an offset; a host address would differ run to run.
+		levels[i].WATableRoom = 0;  // Saved above as an offset; a host address would differ run to run.
+		stateWithPointer(sm, load, &levels[i], sizeof(levels[i]), offsetof(struct DMALevelS, WATable), 80);
 	}
-	STATE_VAR(sm, load, levels);
 	STATE_VAR(sm, load, DSP);
 	STATE_VAR(sm, load, SCU_DMA_TimeCounter);
 	STATE_VAR(sm, load, SCU_DMA_RunUntil);

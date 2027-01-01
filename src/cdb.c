@@ -470,7 +470,7 @@ static sscpu_timestamp_t lastts;
 static int32 CommandPhase;
 //static bool CommandYield;
 static int64 CommandClockCounter;
-static uint32 CDB_ClockRatio;
+static int64 CDB_ClockRatio;
 
 static struct
 {
@@ -1358,7 +1358,7 @@ static void DT_ReadIntoFIFO(void)
 
 // Ratio between SH-2 clock and sound subsystem 68K clock (sound clock / 2)
 // (needs to match the algorithm precision in sound.cpp, for proper CD-DA stream synch without having to get into more complicated designs)
-void CDB_SetClockRatio(uint32 ratio)
+void CDB_SetClockRatio(uint64 ratio)
 {
  CDBLLE_SetClockRatio(ratio);
  CDB_ClockRatio = ratio;

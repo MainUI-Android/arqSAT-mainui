@@ -386,6 +386,26 @@ static void inputAt(int i)
 	}
 }
 
+// The picture mixed on the GPU, as the core has it shown, where the renderer left that to it.
+static void gpuPicture(struct SatFrame* f, uint32_t* pixels, const int32_t* lineWidths)
+{
+	const struct Vdp2Compose* const comp = vdp1GlOn() ? VDP2REND_Compose() : NULL;
+	const int scale = f->scale > 1 ? f->scale : 1;
+	bool all = comp != NULL;
+	for (int line = f->y / scale; comp && line < (f->y + f->h) / scale; line++) {
+		all = all && line < COMPOSE_LINES && comp->kind[line] == 1;
+	}
+	const int w = lineWidths[f->y];
+	if (all && w > 4 && vdp2GlCompose(comp, w, f->h, vdp1GlTarget(w, f->h), false)) {
+		vdp1GlReadTarget(w, f->h, pixels + f->y * f->pitch + f->x, f->pitch);
+		gpuMixed++;
+	}
+	// (The host ends gfx's turn at each picture, as a frontend showing it would.)
+	if (gpuDevice && gpuHost.frame) {
+		gpuHost.frame(gpuHost.user, gpuDevice, NULL);
+	}
+}
+
 static uint64_t hashPicture(const struct SatFrame* f)
 {
 	uint64_t h = 1469598103934665603ULL;
@@ -656,7 +676,7 @@ int main(int argc, char** argv)
 	// SATRUN_SOFT=scale: the VDP1 drawn a second time by the CPU at that scale, as the software renderer's
 	// Resolution draws it.
 	if (getenv("SATRUN_SOFT") && vdp1GlInitCpu(atoi(getenv("SATRUN_SOFT")))) {
-		VDP1_GpuSync();
+		VDP1_GpuSync(0);
 		f.scale = vdp1GlScale();
 		f.pitch = 704 * f.scale;
 		f.pixels = pixels = calloc((size_t) f.pitch * 576 * f.scale, sizeof(uint32_t));
@@ -677,7 +697,7 @@ int main(int argc, char** argv)
 			// SATRUN_SMOOTH=1: at 1x too, the quads of the path for higher scales instead of the VDP1's own lines.
 			vdp1GlSetExact(!(getenv("SATRUN_SMOOTH") && atoi(getenv("SATRUN_SMOOTH"))));
 			fprintf(stderr, "GPU: %s%s\n", gfxCaps(gpuDevice)->renderer, vdp1GlExact() ? ", the VDP1's lines" : "");
-			VDP1_GpuSync();
+			VDP1_GpuSync(0);
 			// The picture at the GPU's scale.
 			f.scale = vdp1GlScale();
 			f.pitch = 704 * f.scale;
@@ -716,6 +736,10 @@ int main(int argc, char** argv)
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	extern int satTraceBus;
 	const int traceAt = getenv("SATRUN_TRACE") ? atoi(getenv("SATRUN_TRACE")) : -1;
+	// SATRUN_DIFFAT=frame: that frame's picture (the first after SATRUN_STATE's by default) compared pixel by pixel.
+	const int diffAt = getenv("SATRUN_DIFFAT") ? atoi(getenv("SATRUN_DIFFAT")) : (getenv("SATRUN_STATE") ? atoi(getenv("SATRUN_STATE")) : 0) + 1;
+	uint32_t* was = NULL;
+	const int aheadMode = getenv("SATRUN_AHEAD") ? atoi(getenv("SATRUN_AHEAD")) : 0;
 	const int stateAt = getenv("SATRUN_STATE") ? atoi(getenv("SATRUN_STATE")) : 0;
 	// SATRUN_BKR=path: the console's backup memory loaded before the first frame, as a frontend loads a
 	// game's save file (as much of the file as fits).
@@ -732,7 +756,7 @@ int main(int argc, char** argv)
 	// SATRUN_LOAD=path: a state (the core's, as retro_serialize writes it) loaded before the first frame.
 	if (getenv("SATRUN_LOAD")) {
 		FILE* in = fopen(getenv("SATRUN_LOAD"), "rb");
-		struct StateMem loaded = { NULL, 0, 0, false };
+		struct StateMem loaded = { NULL, 0, 0, false, false, 0 };
 		if (in) {
 			fseek(in, 0, SEEK_END);
 			loaded.len = (size_t) ftell(in);
@@ -747,10 +771,10 @@ int main(int argc, char** argv)
 		}
 		free(loaded.data);
 		if (vdp1GlOn()) {
-			VDP1_GpuSync();
+			VDP1_GpuSync(0);
 		}
 	}
-	struct StateMem state = { NULL, 0, 0, false };
+	struct StateMem state = { NULL, 0, 0, false, false, 0 };
 	uint64_t* hashes = calloc(frames + 6001, sizeof(uint64_t));
 	uint64_t soundHash = 1469598103934665603ULL;
 	// SATRUN_WAV=path: the sound as a WAV file (16-bit stereo, 44100 Hz).
@@ -778,12 +802,21 @@ int main(int argc, char** argv)
 			}
 		}
 		if (i == stateAt + 1 && stateAt) {
-			struct StateMem count = { NULL, 0, 0, false };
+			struct StateMem count = { NULL, 0, 0, false, false, 0 };
 			satStateAction(&count, false);
 			state.data = malloc(count.pos);
 			state.len = count.pos;
+			// (SATRUN_DUMPSOFT=1: with the software's frame buffers, as here below.)
+			struct timespec from, to;
+			clock_gettime(CLOCK_MONOTONIC, &from);
+			if (!getenv("SATRUN_DUMPSOFT")) {
+				VDP1_GpuSaveBegin();
+			}
 			satStateAction(&state, false);
-			printf("state saved after frame %d: %zu bytes\n", stateAt, state.len);
+			VDP1_GpuSaveEnd();
+			clock_gettime(CLOCK_MONOTONIC, &to);
+			printf("state saved after frame %d: %zu bytes, %.2f ms\n", stateAt, state.len,
+				(to.tv_sec - from.tv_sec) * 1e3 + (to.tv_nsec - from.tv_nsec) / 1e6);
 		}
 		satTraceBus = (i == traceAt);
 		// SATRUN_TRAY=open-close[:disc]: the tray opened before one frame and closed before another,
@@ -809,24 +842,34 @@ int main(int argc, char** argv)
 		inputAt(n);
 		f.pixels = pixels;
 		f.lineWidths = lineWidths;
-		satEmulateFrame(&f);
-		{
-			const struct Vdp2Compose* const comp = vdp1GlOn() ? VDP2REND_Compose() : NULL;
-			const int scale = f.scale > 1 ? f.scale : 1;
-			bool all = comp != NULL;
-			for (int line = f.y / scale; comp && line < (f.y + f.h) / scale; line++) {
-				all = all && line < COMPOSE_LINES && comp->kind[line] == 1;
+		// SATRUN_AHEAD=1: each frame is run, taken back with a state and run again, as run-ahead does (2: with
+		// the scaled frame buffers left at the state's 1x).
+		static struct StateMem ahead;
+		if (aheadMode) {
+			if (!ahead.data) {
+				struct StateMem count = { NULL, 0, 0, false, false, 0 };
+				satStateAction(&count, false);
+				ahead.data = malloc(count.pos);
+				ahead.len = count.pos;
 			}
-			const int w = lineWidths[f.y];
-			if (all && w > 4 && vdp2GlCompose(comp, w, f.h, vdp1GlTarget(w, f.h), false)) {
-				vdp1GlReadTarget(w, f.h, pixels + f.y * f.pitch + f.x, f.pitch);
-				gpuMixed++;
+			ahead.pos = 0;
+			ahead.key = 0;
+			satStateAction(&ahead, false);
+			if (aheadMode == 1) {
+				VDP1_GpuSaved(stateKey(&ahead));
 			}
-			// (The host ends gfx's turn at each picture, as a frontend showing it would.)
-			if (gpuDevice && gpuHost.frame) {
-				gpuHost.frame(gpuHost.user, gpuDevice, NULL);
+			satEmulateFrame(&f);
+			ahead.pos = 0;
+			ahead.key = 0;
+			satStateAction(&ahead, true);
+			if (vdp1GlOn()) {
+				VDP1_GpuSync(aheadMode == 1 ? stateKey(&ahead) : 0);
 			}
+			f.pixels = pixels;
+			f.lineWidths = lineWidths;
 		}
+		satEmulateFrame(&f);
+		gpuPicture(&f, pixels, lineWidths);
 		const uint32_t pc = CPU[0].PC & 0x07FFFFFF;
 		if (fromGame && (gameFrames || (pc >= 0x00200000 && pc < 0x00300000) || pc >= 0x06002E00)) {
 			if (!gameFrames++) {
@@ -834,6 +877,11 @@ int main(int argc, char** argv)
 			}
 		}
 		hashes[i] = hashPicture(&f);
+		if (stateAt && i == diffAt) {
+			was = malloc((size_t) f.pitch * (f.y + f.h) * sizeof(uint32_t));
+			memcpy(was, pixels, (size_t) f.pitch * (f.y + f.h) * sizeof(uint32_t));
+			printf("frame %d: %dx%d interlaced %d field %d\n", i, f.lineWidths[f.y], f.h, f.interlaced, f.field);
+		}
 		for (int k = 0; k < f.soundFrames * 2; k++) {
 			soundHash = (soundHash ^ (uint16_t) sound[k]) * 1099511628211ULL;
 		}
@@ -895,10 +943,19 @@ int main(int argc, char** argv)
 	}
 	// SATRUN_DUMP=path: the state after the last frame, for SATRUN_LOAD or a comparison.
 	if (getenv("SATRUN_DUMP")) {
-		struct StateMem count = { NULL, 0, 0, false };
+		struct StateMem count = { NULL, 0, 0, false, false, 0 };
 		satStateAction(&count, false);
-		struct StateMem dump = { malloc(count.pos), count.pos, 0, false };
+		struct StateMem dump = { malloc(count.pos), count.pos, 0, false, false, 0 };
+		// (SATRUN_DUMPSOFT=1: with the software's frame buffers, whatever the GPU drew.)
+		if (!getenv("SATRUN_DUMPSOFT")) {
+			struct timespec from, to;
+			clock_gettime(CLOCK_MONOTONIC, &from);
+			VDP1_GpuSaveBegin();
+			clock_gettime(CLOCK_MONOTONIC, &to);
+			printf("frame buffers read back in %.2f ms\n", (to.tv_sec - from.tv_sec) * 1e3 + (to.tv_nsec - from.tv_nsec) / 1e6);
+		}
 		satStateAction(&dump, false);
+		VDP1_GpuSaveEnd();
 		FILE* out = fopen(getenv("SATRUN_DUMP"), "wb");
 		if (out) {
 			fwrite(dump.data, 1, dump.len, out);
@@ -912,6 +969,9 @@ int main(int argc, char** argv)
 			printf("state load failed\n");
 			return 1;
 		}
+		if (vdp1GlOn()) {
+			VDP1_GpuSync(0);
+		}
 		int same = 0, first = 0;
 		for (int i = stateAt + 1; i <= frames; i++) {
 			SMPC_SetPad(0, padAt(i));
@@ -921,6 +981,25 @@ int main(int argc, char** argv)
 			f.pixels = pixels;
 			f.lineWidths = lineWidths;
 			satEmulateFrame(&f);
+			gpuPicture(&f, pixels, lineWidths);
+			if (was && i == diffAt) {
+				// Which of its pixels a state changes.
+				unsigned n = 0, odd = 0;
+				int top = -1, bottom = 0, left = 9999, right = 0;
+				for (int y = f.y; y < f.y + f.h; y++) {
+					for (int x = f.x; x < f.x + f.lineWidths[y]; x++) {
+						if ((pixels[y * f.pitch + x] ^ was[y * f.pitch + x]) & 0xFFFFFF) {
+							n++;
+							odd += y & 1;
+							top = top < 0 ? y : top;
+							bottom = y;
+							left = x < left ? x : left;
+							right = x > right ? x : right;
+						}
+					}
+				}
+				printf("frame %d after the state: %u pixels differ, %u on odd rows, rows %d-%d, columns %d-%d, field %d\n", i, n, odd, top, bottom, left, right, f.field);
+			}
 			if (hashPicture(&f) == hashes[i]) {
 				same++;
 			} else if (!first) {

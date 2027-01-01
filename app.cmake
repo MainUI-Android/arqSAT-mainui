@@ -12,12 +12,12 @@ set(APP_BUILD_OPTION ARQ_SAT_APP)
 set(APP_BUILD_TARGET arq_sat-app)
 # For the desktop: what it is, and the files it opens.
 set(APP_COMMENT "Sega Saturn emulator")
-set(APP_MIME application/x-cue application/x-chd application/zip)
+set(APP_MIME application/x-cue application/x-chd application/zip application/x-7z-compressed)
 # The console's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 320 240)
 # The game list's files (archives too), and what's looked for inside an archive.
-set(APP_EXTENSIONS cue chd ccd iso m3u zip)
-set(APP_ARCHIVED cue ccd iso)
+set(APP_EXTENSIONS cue chd ccd iso mds ecm m3u zip 7z)
+set(APP_ARCHIVED cue ccd mds chd ecm iso m3u)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case).
 set(APP_SYSTEMS saturn)

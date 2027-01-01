@@ -9,15 +9,13 @@
 #include "parts.h"
 #include "sh2.h"
 
-enum { CHEATS_MOST = 1024 };
-
 static struct Cheat {
 	uint8_t type;
 	uint32_t addr;
 	uint16_t value, was;
 	int group;  // guarded codes that are written together, or not at all (0: not guarded)
-} Cheats[CHEATS_MOST];
-static int CheatCount, Groups;
+}* Cheats;
+static int CheatCount, CheatRoom, Groups;
 
 void cheatClear(void)
 {
@@ -39,8 +37,14 @@ static bool add(uint32_t code, uint16_t value, uint16_t was, int group)
 	if (type == 0xF || type == 0xB) {
 		return true;
 	}
-	if (CheatCount == CHEATS_MOST) {
-		return false;
+	if (CheatCount == CheatRoom) {
+		const int room = CheatRoom ? CheatRoom * 2 : 64;
+		struct Cheat* const more = realloc(Cheats, room * sizeof(*Cheats));
+		if (!more) {
+			return false;
+		}
+		Cheats = more;
+		CheatRoom = room;
 	}
 	Cheats[CheatCount++] = (struct Cheat) { type, code & 0x0FFFFFFF, value, was, group };
 	return true;

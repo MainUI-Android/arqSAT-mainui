@@ -321,7 +321,7 @@ static void GunUpdateLight(struct Periph* d, sscpu_timestamp_t timestamp)
 		if (!d->light_phase) {
 			d->state &= ~0x40;
 			d->light_phase = true;
-			d->light_phase_counter = 16;
+			d->light_phase_counter = satFromChip(16);
 			d->NextEventTS = timestamp + d->light_phase_counter;
 		} else {
 			d->state |= 0x40;
@@ -632,6 +632,7 @@ static void LineHook(struct Periph* d, sscpu_timestamp_t timestamp, int32_t out_
 		if (d->nom_coord[0] >= 0 && d->nom_coord[0] < 21472) {
 			int32_t pd = (d->nom_coord[0] + coord_adj) * 4 / div;
 			if (pd >= 1) {
+				pd = satFromChip(pd);
 				d->state |= 0x40;
 				d->light_phase = false;
 				d->light_phase_counter = pd;

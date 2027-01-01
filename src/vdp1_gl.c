@@ -19,6 +19,7 @@
 #include "vdp1points.vert.h"
 #include "fetch_vdp1points.frag.h"
 #include "fine_vdp1.frag.h"
+#include "over_show.frag.h"
 #include "vdp1resolve.frag.h"
 #include "wide_vdp1lines.comp.h"
 #include "wide_vdp1resolve.frag.h"
@@ -150,22 +151,39 @@ static struct {
 static void flush(void);
 static void passOff(void);
 
+// The scaled frame buffers of the states saved last (vdp1GlSetAside), as many as memory allows.
+static struct {
+	bool failed;
+	int next, most;
+	struct Aside {
+		uint64_t key;  // (0: none)
+		GfxTexture *fb[2], *lost[2];
+		bool fine;
+		uint16_t* cpuFb[2];
+	} at[VDP1_GL_ASIDE];
+} A;
+enum { ASIDE_BYTES = 64 << 20 };
+
 // The finished picture, on its way into the frontend's.
 static struct {
 	GfxProgram* program;
+	GfxProgram* over;
 	GfxTexture* tex;
 	int w, h;
 } P;
 
-bool vdp1GlShowOver(const uint32_t* pixels, int w, int h, int top, GfxTexture* target)
+// The picture's rows from first to before end into target: all there is in it, or over what it has.
+static bool show(const uint32_t* pixels, int w, int h, int first, int end, bool over, GfxTexture* target)
 {
-	if (!D || !target || top >= h) {
+	if (!D || !target || first >= end) {
 		return false;
 	}
-	if (!P.program) {
-		P.program = gfxCreateProgram(D, &(struct GfxProgramInfo) { .vertex = GFX_CODE(show_vert), .fragment = GFX_CODE(show_frag),
-		                                                          .bindings = { GFX_BIND_TEXTURE }, .name = "arqSAT picture" });
-		if (!P.program) {
+	GfxProgram** const program = over ? &P.over : &P.program;
+	if (!*program) {
+		const struct GfxCode whole = GFX_CODE(show_frag), through = GFX_CODE(over_show_frag);
+		*program = gfxCreateProgram(D, &(struct GfxProgramInfo) { .vertex = GFX_CODE(show_vert), .fragment = over ? through : whole,
+		                                                         .bindings = { GFX_BIND_TEXTURE }, .name = over ? "arqSAT keyboard" : "arqSAT picture" });
+		if (!*program) {
 			return false;
 		}
 	}
@@ -183,11 +201,12 @@ bool vdp1GlShowOver(const uint32_t* pixels, int w, int h, int top, GfxTexture* t
 	}
 	flush();
 	passOff();
-	gfxUploadTexture(D, P.tex, 0, top, w, h - top, pixels + (size_t) top * w, 0);
-	gfxBeginPass(D, &(struct GfxPass) { .colors = { { target, top ? GFX_LOAD : GFX_DISCARD, false, { 0 } } }, .area = { 0, 0, w, h } });
+	gfxUploadTexture(D, P.tex, 0, first, w, end - first, pixels + (size_t) first * w, 0);
+	gfxBeginPass(D, &(struct GfxPass) { .colors = { { target, over ? GFX_LOAD : GFX_DISCARD, false, { 0 } } }, .area = { 0, 0, w, h } });
 	gfxViewport(D, 0, 0, (float) w, (float) h);
-	gfxScissor(D, 0, top, w, h - top);
-	gfxUse(D, P.program, &(struct GfxState) { 0 });
+	gfxScissor(D, 0, first, w, end - first);
+	gfxUse(D, *program, &(struct GfxState) { .blend = over, .colorSrc = GFX_ONE, .colorDst = GFX_ONE_MINUS_SRC_ALPHA,
+	                                         .alphaSrc = GFX_ONE, .alphaDst = GFX_ONE_MINUS_SRC_ALPHA });
 	gfxBindTexture(D, 0, P.tex, (struct GfxSampler) { 0 });
 	gfxDraw(D, 3, 0);
 	gfxEndPass(D);
@@ -196,7 +215,12 @@ bool vdp1GlShowOver(const uint32_t* pixels, int w, int h, int top, GfxTexture* t
 
 bool vdp1GlShow(const uint32_t* pixels, int w, int h, GfxTexture* target)
 {
-	return vdp1GlShowOver(pixels, w, h, 0, target);
+	return show(pixels, w, h, 0, h, false, target);
+}
+
+bool vdp1GlShowOver(const uint32_t* pixels, int w, int h, int first, int end, GfxTexture* target)
+{
+	return show(pixels, w, h, first, end, true, target);
 }
 
 bool vdp1GlInit(GfxDevice* device, int scale, char* error, size_t errorSize)
@@ -292,6 +316,18 @@ bool vdp1GlInitCpu(int scale)
 
 void vdp1GlShutdown(void)
 {
+	for (int i = 0; i < VDP1_GL_ASIDE; i++) {
+		for (int which = 0; which < 2; which++) {
+			if (A.at[i].fb[which]) {
+				gfxDestroyTexture(D, A.at[i].fb[which]);
+			}
+			if (A.at[i].lost[which]) {
+				gfxDestroyTexture(D, A.at[i].lost[which]);
+			}
+			free(A.at[i].cpuFb[which]);
+		}
+	}
+	memset(&A, 0, sizeof A);
 	if (D) {
 		passOff();
 		GfxTexture* textures[] = { G.fb[0], G.fb[1], G.lost[0], G.lost[1], G.back, G.atlasTex, C.texA, C.texB, C.texPal, C.texMix, C.texParams, C.texRA, C.texRB, P.tex, T.tex };
@@ -300,7 +336,7 @@ void vdp1GlShutdown(void)
 				gfxDestroyTexture(D, textures[i]);
 			}
 		}
-		GfxProgram* programs[] = { G.program, G.fineProgram, C.program, P.program, X.stepper, X.points, X.fetching, X.resolve };
+		GfxProgram* programs[] = { G.program, G.fineProgram, C.program, P.program, P.over, X.stepper, X.points, X.fetching, X.resolve };
 		for (size_t i = 0; i < sizeof programs / sizeof *programs; i++) {
 			if (programs[i]) {
 				gfxDestroyProgram(D, programs[i]);
@@ -510,6 +546,117 @@ void vdp1GlUpload(int which, const uint16_t* fb)
 	if (which == G.shown) {
 		G.readStale = true;
 	}
+}
+
+int vdp1GlSetAside(uint64_t key)
+{
+	if (!G.on || A.failed) {
+		return -1;
+	}
+	flush();
+	const int w = FB_W * G.scale, h = FB_H * G.scale;
+	const size_t bytes = (size_t) w * h * sizeof(uint16_t);
+	if (!A.most) {
+		const size_t fit = ASIDE_BYTES / (2 * bytes);
+		A.most = fit < 2 ? 2 : fit > VDP1_GL_ASIDE ? VDP1_GL_ASIDE : (int) fit;
+	}
+	// (The same state again, as when each frame saves one, takes its own place.)
+	int at = 0;
+	while (at < A.most && A.at[at].key != key) {
+		at++;
+	}
+	if (at == A.most) {
+		at = A.next;
+		A.next = (A.next + 1) % A.most;
+	}
+	struct Aside* const a = &A.at[at];
+	a->key = 0;
+	a->fine = !G.cpu && fineOn();
+	if (!G.cpu) {
+		passOff();
+	}
+	for (int i = 0; i < 2; i++) {
+		if (G.cpu) {
+			if (!a->cpuFb[i] && !(a->cpuFb[i] = malloc(bytes))) {
+				A.failed = true;
+				return -1;
+			}
+			memcpy(a->cpuFb[i], G.cpuFb[i], bytes);
+			continue;
+		}
+		if (!a->fb[i]) {
+			a->fb[i] = texture(w, h, GFX_FORMAT_R16UI, GFX_TEXTURE_SAMPLED);
+		}
+		if (a->fine && !a->lost[i]) {
+			a->lost[i] = texture(w, h, GFX_FORMAT_R16UI, GFX_TEXTURE_SAMPLED);
+		}
+		if (!a->fb[i] || (a->fine && !a->lost[i])) {
+			A.failed = true;
+			return -1;
+		}
+		gfxCopyTexture(D, a->fb[i], 0, 0, G.fb[i], 0, 0, w, h);
+		if (a->fine) {
+			gfxCopyTexture(D, a->lost[i], 0, 0, G.lost[i], 0, 0, w, h);
+		}
+	}
+	a->key = key;
+	return at;
+}
+
+int vdp1GlPutBack(uint64_t key)
+{
+	if (!G.on) {
+		return -1;
+	}
+	for (int at = 0; at < A.most; at++) {
+		const struct Aside* const a = &A.at[at];
+		if (a->key != key || (!G.cpu && a->fine != fineOn())) {
+			continue;
+		}
+		flush();
+		const int w = FB_W * G.scale, h = FB_H * G.scale;
+		if (!G.cpu) {
+			passOff();
+		}
+		for (int i = 0; i < 2; i++) {
+			if (G.cpu) {
+				memcpy(G.cpuFb[i], a->cpuFb[i], (size_t) w * h * sizeof(uint16_t));
+				continue;
+			}
+			gfxCopyTexture(D, G.fb[i], 0, 0, a->fb[i], 0, 0, w, h);
+			if (a->fine) {
+				gfxCopyTexture(D, G.lost[i], 0, 0, a->lost[i], 0, 0, w, h);
+			}
+		}
+		G.readStale = true;
+		return at;
+	}
+	return -1;
+}
+
+bool vdp1GlRead(int which, uint16_t* fb)
+{
+	if (!G.on) {
+		return false;
+	}
+	flush();
+	const int s = G.scale, w = FB_W * s, h = FB_H * s;
+	const uint16_t* from = G.cpu ? G.cpuFb[which] : NULL;
+	if (!G.cpu) {
+		passOff();
+		gfxReadTexture(D, G.readback, G.fb[which], 0, 0, w, h);
+		from = gfxReadbackWait(D, G.readback);
+		// (What vdp1GlLine() had read is gone.)
+		G.read = NULL;
+		G.readStale = true;
+	}
+	for (int y = 0; from && y < FB_H; y++) {
+		const uint16_t* const row = from + (size_t) (y * s + s / 2) * w + s / 2;
+		for (int x = 0; x < FB_W; x++) {
+			fb[y * FB_W + x] = row[x * s];
+		}
+	}
+	return from != NULL;
 }
 
 void vdp1GlErase(int which, int x0, int y0, int x1, int y1, uint16_t word)

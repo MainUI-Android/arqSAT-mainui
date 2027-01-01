@@ -420,11 +420,12 @@ static INLINE int32_t AddHCounter(const sscpu_timestamp_t event_timestamp, int32
 
 sscpu_timestamp_t VDP2_Update(sscpu_timestamp_t timestamp)
 {
-	int32_t clocks = (timestamp - lastts) >> 2;
+	// (A clock of its is four of the SH-2s', at the console's speed.)
+	int32_t clocks = (timestamp - lastts) / satClock;
 	if (UNLIKELY(timestamp < lastts)) {
 		clocks = 0;
 	}
-	lastts += clocks << 2;
+	lastts += clocks * satClock;
 	int32_t ne;
 	int32_t tmp;
 	ne = AddHCounter(timestamp, clocks);
@@ -438,7 +439,7 @@ sscpu_timestamp_t VDP2_Update(sscpu_timestamp_t timestamp)
 		HVIsExLatched = true;
 		ExLatchPending = false;
 	}
-	return lastts + (ne << 2);
+	return lastts + ne * satClock;
 }
 
 // Register writes seem to always be 16-bit (Mednafen).

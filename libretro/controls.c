@@ -244,6 +244,11 @@ void controlsApply(void)
 	}
 	oskWanted = !optionIs(environ_cb, "arq_sat_osk", "Off");
 	oskPadThumbs(optionIs(environ_cb, "arq_sat_osk_thumbs", "Buttons"));
+	v = optionValue(environ_cb, "arq_sat_osk_opacity");
+	oskOpacity(v ? (unsigned) atoi(v) : 50);
+	oskAtTop(optionIs(environ_cb, "arq_sat_osk_place", "top"));
+	oskTypeWith(optionIs(environ_cb, "arq_sat_osk_type", "l_r") ? OSK_TYPE_L_R :
+	            optionIs(environ_cb, "arq_sat_osk_type", "l2_r2") ? OSK_TYPE_L2_R2 : OSK_TYPE_AUTO);
 	oskPages();
 }
 

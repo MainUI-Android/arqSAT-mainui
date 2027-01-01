@@ -164,7 +164,7 @@ static struct {
 static struct M68K SoundCPU;
 static int64_t run_until_time;  // 32.32
 static int32_t next_scsp_time;
-static uint32_t clock_ratio;
+static uint64_t clock_ratio;
 static sscpu_timestamp_t lastts;
 static jmp_buf jbuf;
 static int16_t IBuffer[1024][2];
@@ -2165,7 +2165,7 @@ void SOUND_Write16(uint32_t A, uint16_t V)
 }
 
 // The ratio between the SH-2 clock and the 68K's (the sound clock / 2).
-void SOUND_SetClockRatio(uint32_t ratio)
+void SOUND_SetClockRatio(uint64_t ratio)
 {
 	clock_ratio = ratio;
 }
@@ -2194,7 +2194,7 @@ sscpu_timestamp_t SOUND_Update(sscpu_timestamp_t timestamp)
 		SCU_SetInt(SCU_INT_SCSP, SndLines[seen]);
 	}
 	// Balanced and Fast: the sound CPU and chip catch up less often (the SH-2s don't wait on them).
-	return timestamp + (satMode == SAT_MODE_EXACT ? 128 : 512);  // (Mednafen FIXME: 128)
+	return timestamp + satFromChip(satMode == SAT_MODE_EXACT ? 128 : 512);  // (Mednafen FIXME: 128)
 }
 
 void SOUND_StartFrame(void)

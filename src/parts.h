@@ -124,7 +124,10 @@ void VDP1_SetHBVB(sscpu_timestamp_t event_timestamp, bool new_hb_status, bool ne
 bool VDP1_GetLine(int line, uint16_t* buf, unsigned w, uint32_t rot_x, uint32_t rot_y, uint32_t rot_xinc, uint32_t rot_yinc);
 void VDP1_StateAction(struct StateMem* sm, bool load);
 void VDP1_Close(void);
-void VDP1_GpuSync(void);
+void VDP1_GpuSync(uint64_t key);
+void VDP1_GpuSaved(uint64_t key);
+void VDP1_GpuSaveBegin(void);
+void VDP1_GpuSaveEnd(void);
 bool VDP1_GetLineHi(int line, int width, int* scale, uint16_t* rows);
 // Whether the GPU is drawing the frame buffer mode that's on.
 bool VDP1_GpuDraws(void);
@@ -156,7 +159,7 @@ void CDB_Reset(bool powering_up);
 sscpu_timestamp_t CDB_Update(sscpu_timestamp_t timestamp);
 void CDB_ResetTS(void);
 void CDB_GetCDDA(uint16_t* outbuf);
-void CDB_SetClockRatio(uint32_t ratio);
+void CDB_SetClockRatio(uint64_t ratio);
 void CDB_ResetCD(void);
 void CDB_SetCDActive(bool active);
 void CDB_StateAction(struct StateMem* sm, bool load);

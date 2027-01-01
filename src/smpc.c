@@ -272,7 +272,7 @@ void SMPC_ProcessSlaveOffOn(void)
 	}
 }
 
-void SOUND_SetClockRatio(uint32_t ratio);
+void SOUND_SetClockRatio(uint64_t ratio);
 
 int32_t SMPC_StartFrame(struct SatFrame* frame)
 {
@@ -286,11 +286,12 @@ int32_t SMPC_StartFrame(struct SatFrame* frame)
 		CurrentClockDivisor = PendingClockDivisor;
 		PendingClockDivisor = 0;
 	}
-	SMPC_ClockRatio = (1ULL << 32) * 4000000 * CurrentClockDivisor / MasterClock;
-	SOUND_SetClockRatio((1ULL << 32) * 11289600 * CurrentClockDivisor / MasterClock);
-	CDB_SetClockRatio((1ULL << 32) * 11289600 * CurrentClockDivisor / MasterClock);
+	const uint64_t clock = (uint64_t) MasterClock * (uint32_t) satClock;  // (by 4)
+	SMPC_ClockRatio = (4ULL << 32) * 4000000 * CurrentClockDivisor / clock;
+	SOUND_SetClockRatio((4ULL << 32) * 11289600 * CurrentClockDivisor / clock);
+	CDB_SetClockRatio((4ULL << 32) * 11289600 * CurrentClockDivisor / clock);
 	if (stvGame) {
-		stvSetTSFreq((2 * (int64_t) MasterClock + CurrentClockDivisor) / (2 * CurrentClockDivisor));
+		stvSetTSFreq(((2 * (int64_t) MasterClock + CurrentClockDivisor) / (2 * CurrentClockDivisor)) * satClock / 4);
 	}
 	return CurrentClockDivisor;
 }

@@ -118,10 +118,10 @@ void cdbl_disc_audio(const uint8_t* raw)
 	CDB_BufferCDDA(raw);
 }
 
-void CDBLLE_SetClockRatio(uint32_t soundRatio)
+void CDBLLE_SetClockRatio(uint64_t soundRatio)
 {
 	/* The sound ratio is 11.2896 MHz per SH-2 cycle, 32.32. */
-	Ratio = (uint64_t)soundRatio * SH1_HZ / 11289600;
+	Ratio = soundRatio * SH1_HZ / 11289600;
 }
 
 static void irqOut(void)
@@ -142,7 +142,7 @@ sscpu_timestamp_t CDBLLE_Update(sscpu_timestamp_t timestamp)
 			cdbl_run_until(cdbl.lle_due);
 		irqOut();
 	}
-	return timestamp + EVENT_PERIOD;
+	return timestamp + satFromChip(EVENT_PERIOD);
 }
 
 void CDBLLE_ResetTS(void)

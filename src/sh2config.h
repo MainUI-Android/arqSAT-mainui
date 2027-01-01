@@ -45,6 +45,8 @@ extern uint16_t WorkRAMH[0x80000];
 // The low work RAM's 1 MiB (A >> 20), whose wait loops skip ahead as the high work RAM's do.
 #define SH2_POLL_RAM2 0x02
 #define SH2_SPIN_LOOPS
+// Turbo times a loop as ARM64's code does on x86-64 too, so that both run a game alike.
+#define SH2_X64_AS_A64
 // The BIOS's variables, 0x06000300-0x060003FF (the page, by 256 bytes), which each CPU reads through
 // its own cache even in Fast.
 #define SH2_RAM_CACHED_PAGE 3

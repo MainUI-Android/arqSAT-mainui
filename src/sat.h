@@ -64,8 +64,20 @@ struct StateMem {
 	size_t len;
 	size_t pos;
 	bool failed;
+	bool narrow;  // from a 32-bit machine before its states were laid out as a 64-bit one's (STATE_NARROW)
+	uint64_t key;  // a hash that tells one state from another (stateKey)
 };
 void stateBytes(struct StateMem* sm, bool load, void* p, size_t n);
+// A struct with a pointer in it, at the offset at, which has 64 bits' room on every machine; narrowSize: what the
+// struct took with a pointer of 32.
+void stateWithPointer(struct StateMem* sm, bool load, void* p, size_t n, size_t at, size_t narrowSize);
+// What a narrow state is shorter by: three DMA levels, 8 each, and the VDP1's line, 4.
+#define STATE_NARROW 28
+// The key of the state just saved or loaded, never 0.
+static inline uint64_t stateKey(const struct StateMem* sm)
+{
+	return sm->key | 1;
+}
 #define STATE_VAR(sm, load, v) stateBytes((sm), (load), &(v), sizeof(v))
 // A bool from a loaded state's bytes, which may hold any value, as 0 or 1.
 static inline void stateBool(bool* b)
@@ -88,6 +100,16 @@ int satTurn(void);
 extern int satMode;
 
 int satModeNamed(const char* name);
+
+// The SH-2s' clock, in quarters of the console's (4: as it is; 1 to 16). Timestamps are its cycles, so a faster one
+// has more of them in a frame: the other chips, which keep their own speed, turn a time that passed into theirs with
+// satToChip(), and one of theirs to wait for into timestamps with satFromChip(). The SCU's DMA, and the SH-2s' own
+// timers, go with the SH-2s. Any time between frames.
+extern int32_t satClock;
+static inline int32_t satToChip(int32_t time) { return (int32_t) ((int64_t) time * 4 / satClock); }
+// What satToChip() leaves over, in timestamps, for the next time.
+static inline int32_t satChipRest(int32_t time) { return (int32_t) ((int64_t) time * 4 % satClock / 4); }
+static inline int32_t satFromChip(int32_t clocks) { return (int32_t) (((int64_t) clocks * satClock + 3) / 4); }
 
 // Debug output (SATDBG=mask).
 extern uint32_t ss_dbg_mask;

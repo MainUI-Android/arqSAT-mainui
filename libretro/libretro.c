@@ -73,6 +73,7 @@ static bool sharedSystem;
 static uint32_t* pixels;
 static int32_t* lineWidths;
 static uint32_t* out;
+static uint32_t* overWhite;  // keyboardOver's (made when first needed)
 static int16_t sound[2 * 4096];
 static int lastW, lastH;
 // The picture's resolution: the GPU renderer's, or the software renderer's (cpuScaled: its sprites and
@@ -201,6 +202,12 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Exact follows the hardware's timing. Balanced and Fast loosen it for speed. Turbo is inaccurate: it drops "
 		"timing the others keep. Applies when a game next starts.",
 		NULL, "system", CHOICES({ "Exact", NULL }, { "Balanced", NULL }, { "Fast", NULL }, { "Fastest", "Turbo" }), "Fast" },
+	{ "arq_sat_cpu_clock", "CPU Clock", NULL,
+		"The speed of the console's two main CPUs. Above 100%, games that slow down may run smoother, but need a "
+		"faster device. Below it, they may slow down more. Some games misbehave at anything but 100%. Everyone in "
+		"netplay needs the same.",
+		NULL, "system", CHOICES({ "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "125%", NULL }, { "150%", NULL }, { "175%", NULL }, { "200%", NULL },
+			{ "225%", NULL }, { "250%", NULL }, { "275%", NULL }, { "300%", NULL }, { "325%", NULL }, { "350%", NULL }, { "375%", NULL }, { "400%", NULL }), "100%" },
 	{ "arq_sat_region", "System Region", "Region", "Auto takes the disc's. Applies when a game next starts.",
 		NULL, "system", CHOICES({ "Auto", NULL }, { "Japan", NULL }, { "North America", NULL }, { "Europe", NULL }), "Auto" },
 	{ "arq_sat_bios", "BIOS", NULL,
@@ -300,6 +307,14 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"How two thumbs type on the on-screen keyboard. Sticks: each moves over its half, L2 and R2 press. Buttons: the "
 		"D-pad moves over the left half, A B X Y over the right one, L and R press.",
 		NULL, "input", CHOICES({ "Sticks", NULL }, { "Buttons", NULL }), "Sticks" },
+	{ "arq_sat_osk_type", "Keyboard Typing Buttons", NULL,
+		"Which buttons press the on-screen keyboard's highlighted keys. Auto is L2 and R2 with the sticks, L and R with "
+		"Two-Thumb Typing on Buttons. The other two then do what these did.",
+		NULL, "input", CHOICES({ "auto", "Auto" }, { "l_r", "L and R" }, { "l2_r2", "L2 and R2" }), "auto" },
+	{ "arq_sat_osk_opacity", "Keyboard Opacity", NULL, "How much of the picture the on-screen keyboard's keys hide.",
+		NULL, "input", CHOICES(OSK_OPACITY_VALUES), "50" },
+	{ "arq_sat_osk_place", "Keyboard Position", NULL, "Where on the picture the on-screen keyboard opens. While it's open, R3 or its arrow moves it to the other end.",
+		NULL, "input", CHOICES({ "bottom", "Bottom" }, { "top", "Top" }), "bottom" },
 	{ "arq_sat_midframe_input", "Mid-frame Input", NULL,
 		"On reads the controllers again in each frame's vertical blank, as Mednafen does: a little less lag in some games.",
 		NULL, "input", CHOICES({ "Off", NULL }, { "On", NULL }), "Off" },
@@ -794,11 +809,27 @@ static void aheadWait(void)
 	pthread_mutex_unlock(&aheadLock);
 }
 
-// The on-screen keyboard over a picture of its own (opacity: how much of it the keys hide): the first row it's on.
-static int keyboardDrawn(uint32_t* p, int w, int h, unsigned opacity)
+// The on-screen keyboard over the GPU's lines. The picture shows through its keys but not through their edges
+// and letters, so it's drawn over black and over white: the difference is how much each pixel lets through.
+static void keyboardOver(int w, int h, GfxTexture* target)
 {
-	oskOpacity(opacity);
-	return (int) oskDraw32(p, w, w, h);
+	if (!overWhite) {
+		overWhite = malloc((size_t) 704 * 576 * glScale * glScale * sizeof(uint32_t));
+		if (!overWhite) {
+			return;
+		}
+	}
+	const size_t pixelCount = (size_t) w * h;
+	memset(out, 0, pixelCount * sizeof(uint32_t));
+	memset(overWhite, 0xFF, pixelCount * sizeof(uint32_t));
+	oskDraw32(overWhite, w, w, h);
+	const int edge = (int) oskDraw32(out, w, w, h);
+	const int first = oskIsAtTop() ? 0 : edge, end = oskIsAtTop() ? edge : h;
+	for (size_t i = (size_t) first * w; i < (size_t) end * w; i++) {
+		const uint32_t through = (overWhite[i] >> 8 & 0xFF) - (out[i] >> 8 & 0xFF);
+		out[i] = (out[i] & 0xFFFFFF) | (0xFF - through) << 24;
+	}
+	vdp1GlShowOver(out, w, h, first, end, target);
 }
 
 // The rows of the last field drawn, which an interlaced picture shows between the next one's: where they are,
@@ -905,6 +936,11 @@ static int optionNumber(const char* key, int otherwise)
 {
 	const char* v = option(key);
 	return v ? atoi(v) : otherwise;
+}
+
+static void applyClock(void)
+{
+	satClock = MIN(MAX(optionNumber("arq_sat_cpu_clock", 100) / 25, 1), 16);
 }
 
 static void applyVideoOptions(void)
@@ -1200,7 +1236,7 @@ static void gpuStart(GfxDevice* device, const char* error)
 		}
 		return;
 	}
-	VDP1_GpuSync();
+	VDP1_GpuSync(0);
 }
 
 static void glReset(void)
@@ -1501,6 +1537,7 @@ bool retro_load_game(const struct retro_game_info* info)
 	}
 	BackupRAM_Dirty = false;
 	backupPending = true;
+	applyClock();
 	applyVideoOptions();
 	// The picture's buffers, for the OpenGL renderer's resolution when the frontend gives a context.
 	glScale = 1;
@@ -1535,6 +1572,8 @@ bool retro_load_game(const struct retro_game_info* info)
 	lastField.pixels = NULL;
 	free(pixels);
 	free(out);
+	free(overWhite);
+	overWhite = NULL;
 	for (int i = 0; i < 2; i++) {
 		free(shown[i].pixels);
 		free(shown[i].lineWidths);
@@ -1549,7 +1588,7 @@ bool retro_load_game(const struct retro_game_info* info)
 	lineWidths = calloc((size_t) 576 * glScale, sizeof(int32_t));
 	lastW = lastH = 0;
 	if (cpuScaled) {
-		VDP1_GpuSync();
+		VDP1_GpuSync(0);
 	}
 	free(aheadRam);
 	aheadRam = aheadOn() ? calloc(2, sizeof(*aheadRam)) : NULL;
@@ -1853,7 +1892,7 @@ static void aheadShow(const struct Shown* s)
 		for (int y = 0; y < s->h; y++) {
 			memcpy(out + (size_t) y * s->w, (const uint8_t*) s->picture + (size_t) y * s->pitch, s->w * sizeof(uint32_t));
 		}
-		keyboardDrawn(out, s->w, s->h, 75);
+		oskDraw32(out, s->w, s->w, s->h);
 		video_cb(out, s->w, s->h, s->w * sizeof(uint32_t));
 	} else {
 		video_cb(s->picture, s->w, s->h, s->pitch);
@@ -1888,15 +1927,21 @@ static void aheadRun(void)
 	aheadPending = true;
 }
 
+// The frames run since a state was saved that wasn't run-ahead's or netplay's, up to SAVES_APART.
+enum { SAVES_APART = 60 };
+static int framesSinceSave = SAVES_APART;
+
 void retro_run(void)
 {
 	aheadWait();
+	framesSinceSave = MIN(framesSinceSave + 1, SAVES_APART);
 	if (backupPending) {
 		backupPending = false;
 		backupReady();
 	}
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		applyClock();
 		applyVideoOptions();
 		applyInputOptions();
 	}
@@ -1936,7 +1981,7 @@ void retro_run(void)
 	if (onCpu && !asIs) {
 		picture(&f, out, &w, &h, true);
 		if (!onGpu) {
-			keyboardDrawn(out, w, h, 75);
+			oskDraw32(out, w, w, h);
 		}
 	}
 	if (target && vdp1GlOn()) {
@@ -1945,9 +1990,8 @@ void retro_run(void)
 		}
 		if (onGpu) {
 			vdp2GlCompose(comp, w, h, target, onCpu);
-			// (Over the GPU's lines, so nothing of them shows through.)
 			if (oskOpen()) {
-				vdp1GlShowOver(out, w, h, keyboardDrawn(out, w, h, 100), target);
+				keyboardOver(w, h, target);
 			}
 		}
 		pictureGiven(target);
@@ -2008,7 +2052,7 @@ size_t retro_serialize_size(void)
 		return 0;
 	}
 	aheadWait();
-	struct StateMem sm = { NULL, 0, 0, false };
+	struct StateMem sm = { NULL, 0, 0, false, false, 0 };
 	satStateAction(&sm, false);
 	return sm.pos + sizeof(struct FieldState) + OSK_STATE_SIZE;
 }
@@ -2016,14 +2060,25 @@ size_t retro_serialize_size(void)
 bool retro_serialize(void* data, size_t size)
 {
 	aheadWait();
-	struct StateMem sm = { data, size, 0, false };
-	if (!loaded || !satStateAction(&sm, false)) {
+	struct StateMem sm = { data, size, 0, false, false, 0 };
+	if (!loaded) {
 		return false;
 	}
+	// (Run-ahead's and netplay's states are loaded again soon, or must be the same from both players.)
+	int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+	const bool kept = !environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) || context == RETRO_SAVESTATE_CONTEXT_NORMAL;
+	// (Reading the GPU's picture back takes milliseconds: not for rewind's, which come one after another.)
+	if (kept && framesSinceSave >= SAVES_APART) {
+		VDP1_GpuSaveBegin();
+	}
+	framesSinceSave = kept ? 0 : framesSinceSave;
+	const bool saved = satStateAction(&sm, false);
+	VDP1_GpuSaveEnd();
+	if (!saved) {
+		return false;
+	}
+	VDP1_GpuSaved(stateKey(&sm));
 	if (sm.pos <= size && size - sm.pos >= sizeof(struct FieldState)) {
-		// (Run-ahead's and netplay's states are loaded again soon, or must be the same from both players.)
-		int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
-		const bool kept = !environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) || context == RETRO_SAVESTATE_CONTEXT_NORMAL;
 		fieldSave((uint8_t*) data + sm.pos, kept, context != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
 		if (size - sm.pos - sizeof(struct FieldState) >= OSK_STATE_SIZE) {
 			oskSave((uint8_t*) data + sm.pos + sizeof(struct FieldState));
@@ -2035,12 +2090,15 @@ bool retro_serialize(void* data, size_t size)
 bool retro_unserialize(const void* data, size_t size)
 {
 	aheadDrop();
-	struct StateMem sm = { (uint8_t*) data, size, 0, false };
+	struct StateMem sm = { (uint8_t*) data, size, 0, false, false, 0 };
+	// (A narrow one is told by its size, with the keyboard or from before that was kept.)
+	const size_t full = retro_serialize_size();
+	sm.narrow = size == full - STATE_NARROW || size == full - STATE_NARROW - OSK_STATE_SIZE;
 	if (!loaded || !satStateAction(&sm, true)) {
 		return false;
 	}
 	backupPending = false;
-	VDP1_GpuSync();
+	VDP1_GpuSync(stateKey(&sm));
 	const size_t rest = sm.pos <= size ? size - sm.pos : 0;
 	fieldLoad(sm.data + sm.pos, rest);
 	const bool keyboard = rest >= sizeof(struct FieldState) + OSK_STATE_SIZE;
@@ -2049,14 +2107,15 @@ bool retro_unserialize(const void* data, size_t size)
 }
 
 // The frontend's cheats (Action Replay codes), by its index, with the widescreen codes.
-enum { USER_CHEATS = 256 };
-static char* userCheats[USER_CHEATS];
+static char** userCheats;
+static unsigned userCheatCount;
+enum { USER_CHEATS_MOST = 1 << 16 };  // (an index past this is taken for a mistake)
 
 static void cheatsApplied(void)
 {
 	cheatClear();
 	wide = wideOn && cheatWidescreen(game.sgid) ? 4.0f / 3.0f : 1;
-	for (unsigned i = 0; i < USER_CHEATS; i++) {
+	for (unsigned i = 0; i < userCheatCount; i++) {
 		if (userCheats[i] && !cheatAdd(userCheats[i]) && log_cb) {
 			log_cb(RETRO_LOG_WARN, "arqSAT: cheat %u isn't Action Replay codes (XXXXXXXX YYYY)\n", i);
 		}
@@ -2066,19 +2125,30 @@ static void cheatsApplied(void)
 void retro_cheat_reset(void)
 {
 	aheadWait();
-	for (unsigned i = 0; i < USER_CHEATS; i++) {
+	for (unsigned i = 0; i < userCheatCount; i++) {
 		free(userCheats[i]);
-		userCheats[i] = NULL;
 	}
+	free(userCheats);
+	userCheats = NULL;
+	userCheatCount = 0;
 	cheatsApplied();
 }
 
 void retro_cheat_set(unsigned index, bool enabled, const char* code)
 {
-	if (index >= USER_CHEATS) {
+	if (index >= USER_CHEATS_MOST) {
 		return;
 	}
 	aheadWait();
+	if (index >= userCheatCount) {
+		char** const more = realloc(userCheats, (index + 1) * sizeof(*userCheats));
+		if (!more) {
+			return;
+		}
+		memset(more + userCheatCount, 0, (index + 1 - userCheatCount) * sizeof(*more));
+		userCheats = more;
+		userCheatCount = index + 1;
+	}
 	free(userCheats[index]);
 	userCheats[index] = enabled && code ? strdup(code) : NULL;
 	cheatsApplied();
