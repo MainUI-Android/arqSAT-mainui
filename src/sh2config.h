@@ -55,6 +55,10 @@ extern uint16_t WorkRAMH[0x80000];
 // The SCU's DMA registers, which both CPUs program: in turns, a master write there lands only once
 // the slave has caught up to it.
 #define SH2_SYNC_WRITE(A) (((A) & 0x07FFFF80) == 0x05FE0000)
+// The master's signal to the slave (0x01000000-0x017FFFFF, the slave's input capture): one sent while the last is
+// still up waits for the slave to catch up too, which may have taken the last by then. Else the two merge, and
+// the slave waits forever for the second (Mr. Bones, when a button skips its first video).
+#define SH2_SYNC_SIGNAL(A) (((A) & 0x07800000) == 0x01000000 && (CPU[1].FRT.FTCSR & 0x80))
 
 #define SH2_DBG(...) SS_DBG(SS_DBG_WARNING | SS_DBG_SH2, __VA_ARGS__)
 

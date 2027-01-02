@@ -1443,8 +1443,8 @@ static bool DSP_RunJit(void)
 
 sscpu_timestamp_t SCU_UpdateDSP(sscpu_timestamp_t timestamp)
 {
-	int32_t cycles = satToChip(timestamp - DSP.LastTS);
-	DSP.LastTS = timestamp - satChipRest(timestamp - DSP.LastTS);
+	int32_t cycles = timestamp - DSP.LastTS;
+	DSP.LastTS = timestamp;
 	DSP.T0_Until += cycles;  // Overflow prevented in SCU_AdjustTS
 	DSP.CycleCounter += cycles;
 	if (DSP.CycleCounter > DSP_UpdateTimingGran) {
@@ -1464,7 +1464,7 @@ sscpu_timestamp_t SCU_UpdateDSP(sscpu_timestamp_t timestamp)
 		DSP.CycleCounter += DSP_EndCCSubVal;
 		return SS_EVENT_DISABLED_TS;
 	}
-	return timestamp + satFromChip(DSP_UpdateTimingGran);
+	return timestamp + DSP_UpdateTimingGran;
 }
 
 static void DSP_Reset(bool powering_up)

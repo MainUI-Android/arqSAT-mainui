@@ -287,7 +287,8 @@ int32_t SMPC_StartFrame(struct SatFrame* frame)
 		PendingClockDivisor = 0;
 	}
 	const uint64_t clock = (uint64_t) MasterClock * (uint32_t) satClock;  // (by 4)
-	SMPC_ClockRatio = (4ULL << 32) * 4000000 * CurrentClockDivisor / clock;
+	// The SMPC keeps up with faster SH-2s: some games give its commands only so many turns of a loop.
+	SMPC_ClockRatio = (4ULL << 32) * 4000000 * CurrentClockDivisor / ((uint64_t) MasterClock * (uint32_t) MIN(satClock, 4));
 	SOUND_SetClockRatio((4ULL << 32) * 11289600 * CurrentClockDivisor / clock);
 	CDB_SetClockRatio((4ULL << 32) * 11289600 * CurrentClockDivisor / clock);
 	if (stvGame) {
@@ -611,13 +612,14 @@ sscpu_timestamp_t SMPC_Update(sscpu_timestamp_t timestamp)
 					ResetButtonCount = 0;
 				}
 				// The RTC's increment
-				while (UNLIKELY(RTC.ClockAccum >= (4000000ULL << 32))) {
+				const uint64_t second = (4000000ULL << 32) / 4 * (uint32_t) MAX(satClock, 4);  // (the clock's stay real)
+				while (UNLIKELY(RTC.ClockAccum >= second)) {
 					if (RTC.SetPending) {
 						RTC_ApplySet();
 					} else {
 						RTC_IncTime();
 					}
-					RTC.ClockAccum -= (4000000ULL << 32);
+					RTC.ClockAccum -= second;
 				}
 				continue;
 			}
